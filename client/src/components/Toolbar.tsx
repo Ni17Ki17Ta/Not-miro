@@ -2,22 +2,35 @@ import { useRef } from 'react';
 import { useBoardStore } from '../store/board';
 import { api } from '../api/client';
 import type { Tool, LineStyle } from '../types';
+import selectIcon from '../assets/toolbar/select.png';
+import penIcon from '../assets/toolbar/pen.png';
+import eraserIcon from '../assets/toolbar/eraser.png';
+import starIcon from '../assets/toolbar/star.png';
+import textIcon from '../assets/toolbar/text.png';
+import imageIcon from '../assets/toolbar/image.png';
+import paletteIcon from '../assets/toolbar/palette.png';
+import settingsIcon from '../assets/toolbar/settings.png';
 
-const TOOLS: { id: Tool; label: string; icon: string }[] = [
-  { id: 'select', label: 'Выделить', icon: '↖' },
+const TOOLS: { id: Tool; label: string; icon: string; image?: string }[] = [
+  { id: 'select', label: 'Выделить', icon: '↖', image: selectIcon },
   { id: 'hand', label: 'Рука', icon: '✋' },
-  { id: 'pen', label: 'Карандаш', icon: '✏️' },
-  { id: 'eraser', label: 'Ластик', icon: '🧽' },
+  { id: 'pen', label: 'Карандаш', icon: '✏️', image: penIcon },
+  { id: 'eraser', label: 'Ластик', icon: '🧽', image: eraserIcon },
   { id: 'rect', label: 'Прямоугольник', icon: '▭' },
   { id: 'ellipse', label: 'Эллипс', icon: '○' },
   { id: 'triangle', label: 'Треугольник', icon: '△' },
   { id: 'diamond', label: 'Ромб', icon: '◇' },
-  { id: 'star', label: 'Звезда', icon: '★' },
+  { id: 'star', label: 'Звезда', icon: '★', image: starIcon },
   { id: 'line', label: 'Линия', icon: '╱' },
   { id: 'polyline', label: 'Прямая по точкам', icon: '⤳' },
-  { id: 'text', label: 'Текст', icon: 'T' },
-  { id: 'image', label: 'Картинка', icon: '🖼' },
+  { id: 'text', label: 'Текст', icon: 'T', image: textIcon },
+  { id: 'image', label: 'Картинка', icon: '🖼', image: imageIcon },
 ];
+
+function ToolbarIcon({ src }: { src: string }) {
+  return <img src={src} alt="" draggable={false}
+    style={{ display: 'block', width: 28, height: 28, objectFit: 'contain', flexShrink: 0 }} />;
+}
 
 const COLORS = ['#1a1a1a', '#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c'];
 const LINE_STYLES: { id: LineStyle; label: string; icon: string }[] = [
@@ -164,8 +177,9 @@ export function Toolbar({
           }}
           style={btnStyle(tool === t.id)}
           title={t.label}
+          aria-label={t.label}
         >
-          {t.icon}
+          {t.image ? <ToolbarIcon src={t.image} /> : t.icon}
         </button>
       ))}
 
@@ -188,16 +202,18 @@ export function Toolbar({
 
       <label
         style={{
-          width: 28, height: 28, borderRadius: '50%',
+          width: 32, height: 32, borderRadius: '50%',
           border: '2px solid #fff', boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-          background: 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)',
+          background: '#fff', position: 'relative',
           cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
           overflow: 'hidden',
         }}
         title="Свой цвет"
       >
+        <ToolbarIcon src={paletteIcon} />
         <input type="color" value={color} onChange={(e) => setColor(e.target.value)}
-          style={{ width: '150%', height: '150%', border: 'none', padding: 0, cursor: 'pointer', background: 'transparent' }} />
+          aria-label="Свой цвет"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, border: 'none', padding: 0, cursor: 'pointer' }} />
       </label>
 
       <div style={{ width: 1, height: 32, background: '#ddd', margin: '0 6px' }} />
@@ -245,7 +261,9 @@ export function Toolbar({
       <button onClick={onRedo} disabled={!canRedo}
         style={{ ...btnStyle(false), opacity: canRedo ? 1 : 0.4 }} title="Повторить (Ctrl+Y)">↷</button>
 
-      <button onClick={onOpenSettings} style={btnStyle(false)} title="Настройки доски">⚙️</button>
+      <button onClick={onOpenSettings} style={btnStyle(false)} title="Настройки доски" aria-label="Настройки доски">
+        <ToolbarIcon src={settingsIcon} />
+      </button>
 
       {isOwner && (
         <button onClick={onClear}
