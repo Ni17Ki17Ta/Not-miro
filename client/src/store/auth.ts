@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { setAccessToken, getAccessToken } from '../api/client';
+import { setAccessToken, getAccessToken, refreshSession, subscribeSession } from '../api/client';
 import type { User } from '../types';
 
 interface AuthState {
@@ -13,7 +13,7 @@ interface AuthState {
   tryRestore: () => Promise<boolean>;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   accessToken: getAccessToken(),
   loading: true,
@@ -32,27 +32,20 @@ export const useAuthStore = create<AuthState>((set) => ({
   setLoading: (v) => set({ loading: v }),
 
   tryRestore: async () => {
+    if (get().bootChecked) return !!get().accessToken;
     // Пробуем восстановить сессию через refresh-cookie.
     // Это должно завершиться ДО того, как PrivateRoute/PublicRoute примут решение.
     try {
-      const res = await fetch(
-        `${import.meta.env.VITE_API_URL || 'http://localhost:3001'}/api/auth/refresh`,
-        {
-          method: 'POST',
-          credentials: 'include',
-        },
-      );
-      if (!res.ok) {
-        set({ loading: false, bootChecked: true });
-        return false;
-      }
-      const data = await res.json();
-      setAccessToken(data.accessToken);
-      set({ user: data.user, accessToken: data.accessToken, loading: false, bootChecked: true });
+      await refreshSession();
       return true;
     } catch {
       set({ loading: false, bootChecked: true });
-      return false;
+      return !!get().accessToken;
     }
   },
 }));
+
+subscribeSession((session) => {
+  useAuthStore.setState({ user: session?.user ?? null, accessToken: session?.accessToken ?? null,
+    loading: false, bootChecked: true });
+});

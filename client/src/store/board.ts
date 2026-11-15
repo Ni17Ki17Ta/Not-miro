@@ -4,6 +4,8 @@ import type { BoardElement, Participant, RemoteCursor, ConnectionState, Tool, Li
 type HistoryEntry = {
   type: 'add' | 'update' | 'remove';
   element: BoardElement;
+  previous?: BoardElement;
+  changes?: { before: BoardElement; after: BoardElement }[];
 };
 
 interface Viewport { x: number; y: number; scale: number; }
@@ -188,6 +190,11 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     const newElements = new Map(elements);
     if (entry.type === 'add') newElements.delete(entry.element.id);
     else if (entry.type === 'remove') newElements.set(entry.element.id, entry.element);
+    else if (entry.type === 'update') {
+      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
+        newElements.set(change.before.id, change.before);
+      }
+    }
     set({ elements: newElements, history: history.slice(0, -1), future: [...get().future, entry] });
     return entry;
   },
@@ -199,6 +206,11 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     const newElements = new Map(elements);
     if (entry.type === 'add') newElements.set(entry.element.id, entry.element);
     else if (entry.type === 'remove') newElements.delete(entry.element.id);
+    else if (entry.type === 'update') {
+      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
+        newElements.set(change.after.id, change.after);
+      }
+    }
     set({ elements: newElements, history: [...get().history, entry], future: future.slice(0, -1) });
     return entry;
   },

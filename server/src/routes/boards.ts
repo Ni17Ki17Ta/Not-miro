@@ -9,10 +9,12 @@ import {
   deleteBoard,
   regenerateInviteToken,
   BoardError,
+  checkBoardAccess,
 } from '../services/boards.js';
 import { requireAuth } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
-import { applyOperation, saveNow } from '../socket/boardStore.js';
+import { applyOperation, saveNow, getBoardElements, setBoardOwner } from '../socket/boardStore.js';
+import type { Server } from 'socket.io';
 
 const router = Router();
 
@@ -30,7 +32,13 @@ const updateBoardSchema = z.object({
 
 // Схема для добавления элемента напрямую
 const addElementSchema = z.object({
-  element: z.record(z.unknown()),
+  element: z.object({
+    id: z.string().min(1).max(200), type: z.literal('image'),
+    x: z.number().finite(), y: z.number().finite(),
+    width: z.number().positive().max(1000), height: z.number().positive().max(1000),
+    imageUrl: z.string().max(2 * 1024 * 1024).regex(/^data:image\/(?:png|jpeg|webp);base64,/),
+  }).passthrough(),
+  inviteToken: z.string().optional(),
 });
 
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
@@ -115,11 +123,14 @@ router.post('/:id/elements', async (req: Request, res: Response, next: NextFunct
     const boardId = req.params.id;
     const userId = req.userId!;
 
-    // Проверяем доступ к доске (владелец)
-    const board = await getBoardById(boardId, userId);
+    // The same owner/invitation rules as the socket join apply to image uploads.
+    const { board } = await checkBoardAccess(boardId, userId, data.inviteToken);
+    setBoardOwner(boardId, board.ownerId);
+    await getBoardElements(boardId);
 
     // Применяем операцию add через in-memory хранилище
-    const result = applyOperation(boardId, { type: 'add', element: data.element as any }, userId);
+    const element = { ...data.element, createdBy: userId };
+    const result = applyOperation(boardId, { type: 'add', element: element as any }, userId);
     if (!result.ok) {
       res.status(400).json({ error: result.error || 'Ошибка добавления' });
       return;
@@ -128,7 +139,11 @@ router.post('/:id/elements', async (req: Request, res: Response, next: NextFunct
     // Принудительно сохраняем в БД немедленно
     await saveNow(boardId);
 
-    res.json({ ok: true });
+    const storedElement = (await getBoardElements(boardId)).find((saved) => saved.id === element.id)!;
+    const io = req.app.get('io') as Server | undefined;
+    io?.to(boardId).emit('board-operation', { type: 'add', element: storedElement });
+
+    res.json({ ok: true, element: storedElement });
   } catch (err) {
     next(err);
   }

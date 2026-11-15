@@ -24,7 +24,9 @@ async function bootstrap() {
 
   const io = new SocketServer(server, {
     cors: { origin: config.CLIENT_URL, credentials: true },
+    maxHttpBufferSize: 3 * 1024 * 1024,
   });
+  app.set('io', io);
 
   // --- Global middleware ---
   app.use(helmet({ contentSecurityPolicy: false }));

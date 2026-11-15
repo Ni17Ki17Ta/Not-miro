@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getBoard, getBoardByInvite } from '../api/boards';
 import { getErrorMessage } from '../api/client';
@@ -7,6 +7,8 @@ import { useBoardStore } from '../store/board';
 import { useSocket } from '../hooks/useSocket';
 import { useBoardSync } from '../hooks/useBoardSync';
 import { useHotkeys } from '../hooks/useHotkeys';
+import { useImageInsertion } from '../hooks/useImageInsertion';
+import type { Point } from '../utils/drawing';
 import { Whiteboard } from '../components/Whiteboard';
 import { Toolbar } from '../components/Toolbar';
 import { ParticipantsPanel } from '../components/ParticipantsPanel';
@@ -22,7 +24,8 @@ export default function Board() {
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const user = useAuthStore((s) => s.user);
-  const viewport = useBoardStore((s) => s.viewport);
+  const pastePointer = useRef<Point | null>(null);
+  const insertImage = useImageInsertion(board?.id || '', user?.id || '', pastePointer, token);
   const setViewport = useBoardStore((s) => s.setViewport);
 
   useSocket();
@@ -65,6 +68,10 @@ export default function Board() {
       sendOperation({ type: 'remove', elementId: entry.element.id, createdBy: user!.id });
     } else if (entry.type === 'remove') {
       sendOperation({ type: 'add', element: entry.element });
+    } else if (entry.type === 'update') {
+      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
+        sendOperation({ type: 'update', element: change.before });
+      }
     }
   };
 
@@ -75,6 +82,10 @@ export default function Board() {
       sendOperation({ type: 'add', element: entry.element });
     } else if (entry.type === 'remove') {
       sendOperation({ type: 'remove', elementId: entry.element.id, createdBy: user!.id });
+    } else if (entry.type === 'update') {
+      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
+        sendOperation({ type: 'update', element: change.after });
+      }
     }
   };
 
@@ -121,9 +132,7 @@ export default function Board() {
         canUndo={history.length > 0}
         canRedo={future.length > 0}
         onOpenSettings={() => setShowSettings(true)}
-        userId={user.id}
-        boardId={board.id}
-        viewport={viewport}
+        onInsertImage={insertImage}
       />
 
       {showSettings && <BoardSettings onClose={() => setShowSettings(false)} />}
@@ -139,6 +148,7 @@ export default function Board() {
         sendCursor={sendCursor}
         userId={user.id}
         userName={user.name}
+        onPointerPosition={(position) => { pastePointer.current = position; }}
       />
     </div>
   );

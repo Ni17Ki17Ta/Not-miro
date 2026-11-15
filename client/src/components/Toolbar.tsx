@@ -1,6 +1,5 @@
 import { useRef } from 'react';
 import { useBoardStore } from '../store/board';
-import { api } from '../api/client';
 import type { Tool, LineStyle } from '../types';
 import selectIcon from '../assets/toolbar/select.png';
 import penIcon from '../assets/toolbar/pen.png';
@@ -31,14 +30,14 @@ const TOOLS: { id: Tool; label: string; image: string }[] = [
   { id: 'pen', label: 'Карандаш', image: penIcon },
   { id: 'eraser', label: 'Ластик', image: eraserIcon },
   { id: 'rect', label: 'Прямоугольник', image: rectIcon },
-  { id: 'ellipse', label: 'Эллипс', image: ellipseIcon },
+  { id: 'ellipse', label: 'Эллипс (Shift — круг)', image: ellipseIcon },
   { id: 'triangle', label: 'Треугольник', image: triangleIcon },
   { id: 'diamond', label: 'Ромб', image: diamondIcon },
   { id: 'star', label: 'Звезда', image: starIcon },
   { id: 'line', label: 'Линия', image: lineIcon },
-  { id: 'polyline', label: 'Прямая по точкам', image: polylineIcon },
+  { id: 'polyline', label: 'Прямая по точкам (двойной клик — завершить, Esc — отменить)', image: polylineIcon },
   { id: 'text', label: 'Текст', image: textIcon },
-  { id: 'image', label: 'Картинка', image: imageIcon },
+  { id: 'image', label: 'Картинка (или Ctrl+V над доской)', image: imageIcon },
 ];
 
 // Alpha bounds keep visible icons aligned despite different transparent margins.
@@ -102,13 +101,11 @@ interface ToolbarProps {
   canUndo: boolean;
   canRedo: boolean;
   onOpenSettings: () => void;
-  userId: string;
-  boardId: string;
-  viewport: { x: number; y: number; scale: number };
+  onInsertImage: (file: File) => Promise<void>;
 }
 
 export function Toolbar({
-  onUndo, onRedo, onClear, canUndo, canRedo, onOpenSettings, userId, boardId, viewport,
+  onUndo, onRedo, onClear, canUndo, canRedo, onOpenSettings, onInsertImage,
 }: ToolbarProps) {
   const tool = useBoardStore((s) => s.tool);
   const setTool = useBoardStore((s) => s.setTool);
@@ -125,82 +122,16 @@ export function Toolbar({
   const isOwner = useBoardStore((s) => s.isOwner);
   const selectedId = useBoardStore((s) => s.selectedId);
   const elements = useBoardStore((s) => s.elements);
-  const addElement = useBoardStore((s) => s.addElement);
-  const pushHistory = useBoardStore((s) => s.pushHistory);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedElement = selectedId ? elements.get(selectedId) : null;
   const isTextSelected = selectedElement?.type === 'text' || tool === 'text';
 
-  const compressImage = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new window.Image();
-        img.src = event.target?.result as string;
-        img.onload = () => {
-          const MAX_DIM = 1000;
-          let w = img.width, h = img.height;
-          if (w > MAX_DIM || h > MAX_DIM) {
-            if (w > h) { h = (MAX_DIM / w) * h; w = MAX_DIM; }
-            else { w = (MAX_DIM / h) * w; h = MAX_DIM; }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w; canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return reject(new Error('No canvas context'));
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.75));
-        };
-        img.onerror = () => reject(new Error('Image load error'));
-      };
-      reader.onerror = () => reject(new Error('File read error'));
-      reader.readAsDataURL(file);
-    });
-
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
     if (fileInputRef.current) fileInputRef.current.value = '';
-    try {
-      const compressedBase64 = await compressImage(file);
-      if (compressedBase64.length > 2 * 1024 * 1024) {
-        alert('Картинка слишком большая. Выберите изображение поменьше.');
-        return;
-      }
-      const img = new window.Image();
-      img.src = compressedBase64;
-      img.onload = async () => {
-        const maxW = 300;
-        let w = img.width, h = img.height;
-        if (w > maxW) { h = (maxW / w) * h; w = maxW; }
-        const centerX = (window.innerWidth / 2 - viewport.x) / viewport.scale;
-        const centerY = (window.innerHeight / 2 - viewport.y) / viewport.scale;
-        const newEl = {
-          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          type: 'image' as const,
-          x: centerX - w / 2, y: centerY - h / 2,
-          width: w, height: h,
-          imageUrl: compressedBase64,
-          color: '#000', strokeWidth: 0,
-          zIndex: 5,
-          createdBy: userId, version: 1, updatedAt: Date.now(),
-        };
-        try {
-          await api.post(`/boards/${boardId}/elements`, { element: newEl });
-        } catch (err) {
-          console.error('Failed to save image via HTTP:', err);
-          alert('Не удалось сохранить картинку.');
-          return;
-        }
-        addElement(newEl);
-        pushHistory({ type: 'add', element: newEl });
-      };
-    } catch (err) {
-      alert('Не удалось загрузить картинку');
-      console.error(err);
-    }
+    if (file) await onInsertImage(file);
   };
 
   const btnStyle = (active: boolean): React.CSSProperties => ({

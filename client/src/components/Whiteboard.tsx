@@ -1,36 +1,27 @@
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import { Stage, Layer, Line, Rect, Ellipse, Text, Group, Image as KonvaImage, Transformer } from 'react-konva';
 import type Konva from 'konva';
 import { useBoardStore } from '../store/board';
 import type { BoardElement, ElementType, Operation } from '../types';
+import { dragBounds, elementBounds, elementOrigin, elementSize, getWavyPoints, smoothStroke, translateElement, type Point } from '../utils/drawing';
+import { isEditableTarget } from '../utils/dom';
 
 interface WhiteboardProps {
   sendOperation: (op: Operation) => void;
   sendCursor: (x: number, y: number) => void;
   userId: string;
   userName: string;
+  onPointerPosition?: (position: Point) => void;
 }
 
-function getWavyPoints(points: number[], amplitude = 4, period = 20): number[] {
-  if (points.length < 4) return points;
-  const wavy: number[] = [];
-  for (let i = 0; i < points.length - 2; i += 2) {
-    const x1 = points[i], y1 = points[i + 1];
-    const x2 = points[i + 2], y2 = points[i + 3];
-    const dx = x2 - x1, dy = y2 - y1;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    wavy.push(x1, y1);
-    if (len < 1) continue;
-    const nx = -dy / len, ny = dx / len;
-    const steps = Math.max(2, Math.floor(len / 4));
-    for (let s = 1; s < steps; s++) {
-      const t = s / steps;
-      const offset = Math.sin(t * Math.PI * 2 * (len / period)) * amplitude;
-      wavy.push(x1 + dx * t + nx * offset, y1 + dy * t + ny * offset);
-    }
-  }
-  wavy.push(points[points.length - 2], points[points.length - 1]);
-  return wavy;
+function StrokeShape({ el, commonProps }: { el: BoardElement; commonProps: any }) {
+  const points = useMemo(() => {
+    const base = el.type === 'pen' ? smoothStroke(el.points || []) : el.points || [];
+    return el.lineStyle === 'wavy' && el.type !== 'polyline' ? getWavyPoints(base) : base;
+  }, [el.points, el.type, el.lineStyle]);
+  return <Line {...commonProps} points={points} stroke={el.color} strokeWidth={el.strokeWidth}
+    lineCap="round" lineJoin="round" tension={0}
+    dash={el.lineStyle === 'dashed' ? [10, 6] : el.lineStyle === 'dotted' ? [2, 6] : undefined} />;
 }
 
 function KonvaImageElement({ el, commonProps }: { el: BoardElement; commonProps: any }) {
@@ -106,7 +97,7 @@ function StarShape({ el, commonProps }: { el: BoardElement; commonProps: any }) 
   );
 }
 
-export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProps) {
+export function Whiteboard({ sendOperation, sendCursor, userId, onPointerPosition }: WhiteboardProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const trRef = useRef<Konva.Transformer>(null);
@@ -117,6 +108,10 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
   const [isPanning, setIsPanning] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const lastPanPos = useRef<{ x: number; y: number } | null>(null);
+  const drawStart = useRef<Point | null>(null);
+  const polyline = useRef<BoardElement | null>(null);
+  const [polylinePointer, setPolylinePointer] = useState<Point | null>(null);
+  const groupDrag = useRef<{ anchor: string; origin: Point; elements: BoardElement[]; nodes: Map<string, Konva.Node> } | null>(null);
 
   // Групповое выделение
   const [selectionBox, setSelectionBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -145,6 +140,7 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
   const background = useBoardStore((s) => s.background);
   const viewport = useBoardStore((s) => s.viewport);
   const setViewport = useBoardStore((s) => s.setViewport);
+  const isOwner = useBoardStore((s) => s.isOwner);
 
   // zIndex: 1 — сверху, 10 — снизу.
   // При равных zIndex новее сверху (по updatedAt по убыванию).
@@ -176,12 +172,21 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (polyline.current && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        polyline.current = null;
+        setDraftElement(null);
+        setPolylinePointer(null);
+        return;
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0 && !textInput) {
         const target = e.target as HTMLElement;
-        if (['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+        if (isEditableTarget(target)) return;
         for (const sid of selectedIds) {
           const el = elementsMap.get(sid);
-          if (!el || el.createdBy !== userId) continue;
+          if (!el || (!isOwner && el.createdBy !== userId)) continue;
           removeElement(sid);
           pushHistory({ type: 'remove', element: el });
           sendOperation({ type: 'remove', elementId: sid, createdBy: userId });
@@ -189,12 +194,20 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
         setSelected(null);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectedIds, elementsMap, userId, removeElement, pushHistory, sendOperation, setSelected, textInput]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [selectedIds, elementsMap, userId, isOwner, removeElement, pushHistory, sendOperation, setSelected, textInput]);
 
   useEffect(() => {
-    if (trRef.current && stageRef.current && selectedId && tool === 'select') {
+    polyline.current = null;
+    setDraftElement(null);
+    setPolylinePointer(null);
+    setIsDrawing(false);
+    drawStart.current = null;
+  }, [tool]);
+
+  useEffect(() => {
+    if (trRef.current && stageRef.current && selectedId && selectedIds.length === 1 && tool === 'select') {
       const node = stageRef.current.findOne('#' + selectedId);
       if (node) { trRef.current.nodes([node]); trRef.current.getLayer()?.batchDraw(); }
       else trRef.current.nodes([]);
@@ -215,13 +228,27 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
     } else { return null; }
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
+    onPointerPosition?.({ x: localX, y: localY });
     return {
       x: (localX - viewport.x) / viewport.scale,
       y: (localY - viewport.y) / viewport.scale,
     };
   };
 
+  const finishPolyline = () => {
+    const element = polyline.current;
+    if (element && (element.points?.length ?? 0) >= 4) {
+      addElement(element);
+      pushHistory({ type: 'add', element });
+      sendOperation({ type: 'add', element });
+    }
+    polyline.current = null;
+    setDraftElement(null);
+    setPolylinePointer(null);
+  };
+
   const handleMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    if (e.evt.button === 2) return;
     if (tool === 'hand' || e.evt.button === 1 || e.evt.getModifierState?.(' ')) {
       setIsPanning(true);
       lastPanPos.current = { x: e.evt.clientX, y: e.evt.clientY };
@@ -244,11 +271,30 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
     const pos = getPointerPosFromEvent(e.evt as any);
     if (!pos) return;
 
+    if (tool === 'image') return;
+    if (tool === 'polyline') {
+      // The first click of a double click adds the final vertex; the second only finishes.
+      if (e.evt.detail >= 2 && polyline.current) { finishPolyline(); return; }
+      const current = polyline.current;
+      const points = current?.points || [];
+      if (points.length && Math.hypot(pos.x - points[points.length - 2], pos.y - points[points.length - 1]) < 0.5) return;
+      const next: BoardElement = current
+        ? { ...current, points: [...points, pos.x, pos.y] }
+        : { id: `${userId}-${crypto.randomUUID()}`, type: 'polyline', x: 0, y: 0,
+          points: [pos.x, pos.y], color, fill: fillColor, strokeWidth, lineStyle, zIndex: 5,
+          createdBy: userId, version: 1, updatedAt: Date.now() };
+      polyline.current = next;
+      setDraftElement(next);
+      setPolylinePointer(pos);
+      return;
+    }
+
     if (tool === 'eraser') { setIsDrawing(true); return; }
     setIsDrawing(true);
+    drawStart.current = pos;
 
     const id = `${userId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const isPolyline = tool === 'pen' || tool === 'line' || tool === 'polyline';
+    const isPolyline = tool === 'pen' || tool === 'line';
 
     const base: BoardElement = {
       id, type: tool as ElementType,
@@ -259,7 +305,7 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
       createdBy: userId, version: 1, updatedAt: Date.now(),
     };
 
-    if (tool === 'pen' || tool === 'line' || tool === 'polyline') {
+    if (tool === 'pen' || tool === 'line') {
       base.points = [pos.x, pos.y];
     }
     if (['rect', 'ellipse', 'triangle', 'star', 'diamond', 'text'].includes(tool)) {
@@ -269,6 +315,7 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
   };
 
   const handleMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    const pos = getPointerPosFromEvent(e.evt as any);
     if (isPanning && lastPanPos.current) {
       const dx = e.evt.clientX - lastPanPos.current.x;
       const dy = e.evt.clientY - lastPanPos.current.y;
@@ -277,8 +324,12 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
       return;
     }
 
-    const pos = getPointerPosFromEvent(e.evt as any);
     if (pos) sendCursor(pos.x, pos.y);
+
+    if (tool === 'polyline' && polyline.current && pos) {
+      setPolylinePointer(pos);
+      return;
+    }
 
     // Групповое выделение
     if (tool === 'select' && selectionStart.current && pos) {
@@ -315,23 +366,24 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
 
     const updated = { ...draftElement };
     if (tool === 'pen') {
+      const points = draftElement.points || [];
+      if (points.length && Math.hypot(pos.x - points[points.length - 2], pos.y - points[points.length - 1]) < 0.6 / viewport.scale) return;
       updated.points = [...(draftElement.points || []), pos.x, pos.y];
     } else if (tool === 'line') {
       const pts = draftElement.points || [0, 0];
       updated.points = [pts[0], pts[1], pos.x, pos.y];
-    } else if (tool === 'polyline') {
-      updated.points = [...(draftElement.points || []), pos.x, pos.y];
     } else if (tool === 'rect' || tool === 'text' || tool === 'triangle' || tool === 'star' || tool === 'diamond') {
       updated.width = pos.x - draftElement.x;
       updated.height = pos.y - draftElement.y;
     } else if (tool === 'ellipse') {
-      const dx = pos.x - draftElement.x, dy = pos.y - draftElement.y;
-      updated.radius = Math.sqrt(dx * dx + dy * dy);
+      Object.assign(updated, dragBounds(drawStart.current!, pos, e.evt.shiftKey));
+      updated.radius = undefined;
     }
     setDraftElement(updated);
   };
 
   const handleMouseUp = () => {
+    if (tool === 'polyline') return;
     // Завершение группового выделения
     if (selectionStart.current && selectionBox) {
       const { x1, y1, x2, y2 } = selectionBox;
@@ -342,14 +394,9 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
       if (Math.abs(maxX - minX) > 5 || Math.abs(maxY - minY) > 5) {
         const ids: string[] = [];
         for (const el of elements) {
-          // Простая проверка: элемент в пределах рамки
-          const ex = el.x || 0;
-          const ey = el.y || 0;
-          const ew = Math.abs(el.width || 0) || (el.points ? 0 : 10);
-          const eh = Math.abs(el.height || 0) || (el.points ? 0 : 10);
-          if (ex >= minX && ex <= maxX && ey >= minY && ey <= maxY) {
-            ids.push(el.id);
-          } else if (ex + ew >= minX && ex <= maxX && ey + eh >= minY && ey <= maxY) {
+          if (!isOwner && el.createdBy !== userId) continue;
+          const { x: ex, y: ey, width: ew, height: eh } = elementBounds(el);
+          if (ex + ew >= minX && ex <= maxX && ey + eh >= minY && ey <= maxY) {
             ids.push(el.id);
           }
         }
@@ -436,41 +483,75 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
         ? selectedIds.filter((id) => id !== el.id)
         : [...selectedIds, el.id];
       setSelectedIds(next);
-    } else {
+    } else if (!selectedIds.includes(el.id)) {
       setSelected(el.id);
     }
   };
 
-  const handleDragEnd = (e: Konva.KonvaEventObject<DragEvent>, el: BoardElement) => {
-    const node = e.target;
-    if (el.type === 'pen' || el.type === 'line' || el.type === 'polyline') {
-      const dx = node.x();
-      const dy = node.y();
-      const newPoints = (el.points || []).map((p, i) => p + (i % 2 === 0 ? dx : dy));
-      const updated = { ...el, x: 0, y: 0, points: newPoints };
-      node.x(0); node.y(0);
-      updateElement(updated);
-      pushHistory({ type: 'update', element: updated });
-      sendOperation({ type: 'update', element: updated });
-    } else {
-      const updated = { ...el, x: node.x(), y: node.y() };
-      updateElement(updated);
-      pushHistory({ type: 'update', element: updated });
-      sendOperation({ type: 'update', element: updated });
+  const handleDragStart = (e: Konva.KonvaEventObject<DragEvent>, el: BoardElement) => {
+    const ids = selectedIds.includes(el.id) ? selectedIds : [el.id];
+    const movable = ids.map((id) => elementsMap.get(id))
+      .filter((element): element is BoardElement => !!element && (isOwner || element.createdBy === userId));
+    setSelectedIds(movable.map((element) => element.id));
+    const nodes = new Map<string, Konva.Node>();
+    for (const element of movable) {
+      const node = stageRef.current?.findOne((candidate: Konva.Node) => candidate.id() === element.id);
+      if (node) nodes.set(element.id, node);
     }
+    groupDrag.current = { anchor: el.id, origin: elementOrigin(el), elements: movable, nodes };
+    e.cancelBubble = true;
+  };
+
+  const handleDragMove = (e: Konva.KonvaEventObject<DragEvent>) => {
+    getPointerPosFromEvent(e.evt);
+    const drag = groupDrag.current;
+    if (!drag) return;
+    const dx = e.target.x() - drag.origin.x, dy = e.target.y() - drag.origin.y;
+    for (const element of drag.elements) {
+      if (element.id === drag.anchor) continue;
+      const origin = elementOrigin(element);
+      drag.nodes.get(element.id)?.position({ x: origin.x + dx, y: origin.y + dy });
+    }
+  };
+
+  const handleDragEnd = (e: Konva.KonvaEventObject<DragEvent>, el: BoardElement) => {
+    getPointerPosFromEvent(e.evt);
+    const drag = groupDrag.current;
+    const origin = drag?.origin ?? elementOrigin(el);
+    const dx = e.target.x() - origin.x, dy = e.target.y() - origin.y;
+    const before = drag?.elements ?? [el];
+    groupDrag.current = null;
+    if (Math.abs(dx) + Math.abs(dy) < 1e-8) return;
+    const changes = before.filter((element) => useBoardStore.getState().elements.has(element.id))
+      .map((element) => ({ before: element, after: translateElement(element, dx, dy) }));
+    for (const change of changes) {
+      updateElement(change.after);
+      sendOperation({ type: 'update', element: change.after });
+    }
+    if (changes.length) pushHistory({ type: 'update', element: changes[0].after, previous: changes[0].before, changes });
   };
 
   const handleTransformEnd = (e: Konva.KonvaEventObject<Event>, el: BoardElement) => {
     const node = e.target;
     const scaleX = node.scaleX(), scaleY = node.scaleY();
     node.scaleX(1); node.scaleY(1);
-    const updated = {
+    const size = elementSize(el);
+    const width = Math.max(5, Math.abs(size.width * scaleX));
+    const height = Math.max(5, Math.abs(size.height * scaleY));
+    const updated: BoardElement = {
       ...el, x: node.x(), y: node.y(),
-      width: Math.max(5, (el.width || 0) * scaleX),
-      height: Math.max(5, (el.height || 0) * scaleY),
+      width, height,
     };
+    if (el.type === 'ellipse') {
+      updated.x -= width / 2;
+      updated.y -= height / 2;
+      updated.radius = undefined;
+    }
+    if (el.points) {
+      updated.points = el.points.map((p, i) => p * (i % 2 === 0 ? scaleX : scaleY));
+    }
     updateElement(updated);
-    pushHistory({ type: 'update', element: updated });
+    pushHistory({ type: 'update', element: updated, previous: el });
     sendOperation({ type: 'update', element: updated });
   };
 
@@ -479,7 +560,7 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
     const isHovered = hoveredId === el.id;
     const isEraserHover = tool === 'eraser' && isHovered;
     const isSelectHover = tool === 'select' && isHovered;
-    const canInteract = tool === 'select' && el.createdBy === userId && !isDraft;
+    const canInteract = tool === 'select' && (isOwner || el.createdBy === userId) && !isDraft;
 
     let glowColor: string | undefined;
     let glowBlur = 0;
@@ -495,6 +576,8 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
       onTap: (e: Konva.KonvaEventObject<MouseEvent>) => handleElementClick(e, el),
       onMouseEnter: () => setHoveredId(el.id),
       onMouseLeave: () => setHoveredId(null),
+      onDragStart: (e: Konva.KonvaEventObject<DragEvent>) => handleDragStart(e, el),
+      onDragMove: handleDragMove,
       onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => handleDragEnd(e, el),
       onTransformEnd: (e: Konva.KonvaEventObject<Event>) => handleTransformEnd(e, el),
       opacity: isDraft ? 0.9 : 1,
@@ -508,29 +591,17 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
     const ls = el.lineStyle || 'solid';
     const dash = ls === 'dashed' ? [10, 6] : ls === 'dotted' ? [2, 6] : undefined;
 
-    if (el.type === 'pen' && el.points) {
-      let pts = el.points;
-      if (ls === 'wavy' && pts.length > 4) pts = getWavyPoints(pts);
-      return <Line {...props} points={pts} stroke={el.color} strokeWidth={el.strokeWidth} lineCap="round" lineJoin="round" dash={dash} tension={ls === 'wavy' ? 0 : 0.3} />;
-    }
-    if (el.type === 'polyline' && el.points) {
-      return <Line {...props} points={el.points} stroke={el.color} strokeWidth={el.strokeWidth} lineCap="round" lineJoin="round" dash={dash} />;
+    if (['pen', 'polyline', 'line'].includes(el.type) && el.points) {
+      return <StrokeShape key={el.id} el={el} commonProps={props} />;
     }
     if (el.type === 'rect') {
       return <Rect {...props} width={el.width} height={el.height} stroke={el.color} strokeWidth={el.strokeWidth} fill={el.fill || 'transparent'} dash={dash} />;
     }
     if (el.type === 'ellipse') {
-      const r = el.radius || 0;
+      const { width, height } = elementSize(el);
       return (
-        <Ellipse {...props} x={el.x + r} y={el.y + r} radiusX={Math.abs(r)} radiusY={Math.abs(r)}
+        <Ellipse {...props} x={el.x + width / 2} y={el.y + height / 2} radiusX={Math.abs(width / 2)} radiusY={Math.abs(height / 2)}
           stroke={el.color} strokeWidth={el.strokeWidth} fill={el.fill || 'transparent'} dash={dash}
-          onDragEnd={(e: Konva.KonvaEventObject<DragEvent>) => {
-            const node = e.target;
-            const updated = { ...el, x: node.x() - r, y: node.y() - r };
-            updateElement(updated);
-            pushHistory({ type: 'update', element: updated });
-            sendOperation({ type: 'update', element: updated });
-          }}
         />
       );
     }
@@ -542,11 +613,6 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
     }
     if (el.type === 'star') {
       return <StarShape el={el} commonProps={props} />;
-    }
-    if (el.type === 'line' && el.points) {
-      let pts = el.points;
-      if (ls === 'wavy' && pts.length > 4) pts = getWavyPoints(pts);
-      return <Line {...props} points={pts} stroke={el.color} strokeWidth={el.strokeWidth} lineCap="round" dash={dash} tension={ls === 'wavy' ? 0 : 0} />;
     }
     if (el.type === 'text' && el.text) {
       return <Text {...props} text={el.text} fontSize={el.fontSize || 16} fontFamily={el.fontFamily || 'Arial'} fill={el.color} width={el.width ? Math.abs(el.width) - 10 : undefined} padding={5} />;
@@ -604,6 +670,8 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onDblClick={() => { if (tool === 'polyline') finishPolyline(); }}
+        onDblTap={() => { if (tool === 'polyline') finishPolyline(); }}
         onTouchStart={handleMouseDown as any}
         onTouchMove={handleMouseMove as any}
         onTouchEnd={handleMouseUp}
@@ -625,7 +693,9 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
         <Layer>
           <Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale}>
             {elements.map((el) => renderElement(el))}
-            {draftElement && renderElement(draftElement, true)}
+            {draftElement && renderElement(draftElement.type === 'polyline' && polylinePointer
+              ? { ...draftElement, points: [...(draftElement.points || []), polylinePointer.x, polylinePointer.y] }
+              : draftElement, true)}
 
             {/* Рамка выделения */}
             {selectionBox && (
@@ -645,10 +715,11 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
         </Layer>
 
         <Layer>
-          {selectedId && tool === 'select' && (
+          {selectedId && selectedIds.length === 1 && tool === 'select' && (
             <Transformer
               ref={trRef}
               rotateEnabled={false}
+              keepRatio={false}
               enabledAnchors={['top-left', 'top-right', 'bottom-left', 'bottom-right']}
               boundBoxFunc={(oldBox, newBox) => (newBox.width < 10 || newBox.height < 10 ? oldBox : newBox)}
             />
@@ -669,6 +740,13 @@ export function Whiteboard({ sendOperation, sendCursor, userId }: WhiteboardProp
           })}
         </Layer>
       </Stage>
+
+      {tool === 'polyline' && (
+        <div style={{ position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',
+          padding: '8px 12px', background: '#fff', borderRadius: 8, pointerEvents: 'none' }}>
+          Клик — вершина · Двойной клик — завершить · Esc — отменить
+        </div>
+      )}
 
       {textInput && (
         <div
