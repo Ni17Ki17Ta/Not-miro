@@ -1,3 +1,5 @@
+import { exportBoardPNG } from '../utils/export';
+import { toast } from './Toasts';
 import { useRef, useState, useEffect, useMemo } from 'react';
 import { Stage, Layer, Line, Rect, Ellipse, Text, Group, Image as KonvaImage, Transformer } from 'react-konva';
 import type Konva from 'konva';
@@ -99,6 +101,7 @@ function StarShape({ el, commonProps }: { el: BoardElement; commonProps: any }) 
 
 export function Whiteboard({ sendOperation, sendCursor, userId, onPointerPosition }: WhiteboardProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<Konva.Group>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const trRef = useRef<Konva.Transformer>(null);
 
@@ -184,13 +187,15 @@ export function Whiteboard({ sendOperation, sendCursor, userId, onPointerPositio
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0 && !textInput) {
         const target = e.target as HTMLElement;
         if (isEditableTarget(target)) return;
+        const removed: BoardElement[] = [];
         for (const sid of selectedIds) {
           const el = elementsMap.get(sid);
           if (!el || (!isOwner && el.createdBy !== userId)) continue;
           removeElement(sid);
-          pushHistory({ type: 'remove', element: el });
+          removed.push(el);
           sendOperation({ type: 'remove', elementId: sid, createdBy: userId });
         }
+        if (removed.length) pushHistory({ type: 'remove', element: removed[0], elements: removed });
         setSelected(null);
       }
     };
@@ -692,7 +697,7 @@ export function Whiteboard({ sendOperation, sendCursor, userId, onPointerPositio
 
         <Layer>
           <Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale}>
-            {elements.map((el) => renderElement(el))}
+            <Group ref={contentRef}>{elements.map((el) => renderElement(el))}</Group>
             {draftElement && renderElement(draftElement.type === 'polyline' && polylinePointer
               ? { ...draftElement, points: [...(draftElement.points || []), polylinePointer.x, polylinePointer.y] }
               : draftElement, true)}
@@ -740,6 +745,9 @@ export function Whiteboard({ sendOperation, sendCursor, userId, onPointerPositio
           })}
         </Layer>
       </Stage>
+      <button className="btn-secondary" title="Скачать все объекты доски в PNG" style={{ position: 'absolute', bottom: 20, right: 20, zIndex: 20 }}
+        onClick={() => { try { if (contentRef.current && contentRef.current.find('Image').length !== elements.filter(el => el.type === 'image').length) throw new Error('Дождитесь загрузки всех изображений'); if (contentRef.current) exportBoardPNG(contentRef.current, 'not-miro', background === 'dark-grid'); }
+          catch (error) { toast.error(error instanceof Error ? error.message : 'Не удалось скачать PNG'); } }}>Скачать PNG</button>
 
       {tool === 'polyline' && (
         <div style={{ position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',

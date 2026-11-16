@@ -127,7 +127,7 @@ export function setupHandlers(io: Server): void {
         return;
       }
 
-      socket.to(socket.boardId).emit('board-operation', op);
+      socket.to(socket.boardId).emit('board-operation', result.operation ?? op);
 
       if (op.type === 'clear') {
         void getBoardElements(socket.boardId).then((elements) => {

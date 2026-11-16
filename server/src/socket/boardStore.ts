@@ -1,7 +1,8 @@
+import { operationSchema } from './operationSchema.js';
 import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
 
-export type ElementType = 'pen' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'sticky' | 'image';
+export type ElementType = 'pen' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'sticky' | 'image' | 'triangle' | 'diamond' | 'star' | 'polyline';
 
 export interface BoardElement {
   id: string;
@@ -128,7 +129,10 @@ export function applyOperation(
   boardId: string,
   op: Operation,
   userId: string,
-): { ok: boolean; error?: string } {
+): { ok: boolean; error?: string; operation?: Operation } {
+  const parsed = operationSchema.safeParse(op);
+  if (!parsed.success) return { ok: false, error: 'Invalid operation' };
+  op = parsed.data;
   const entry = activeBoards.get(boardId);
   if (!entry) return { ok: false, error: 'Board not loaded' };
 
@@ -136,9 +140,10 @@ export function applyOperation(
 
   switch (op.type) {
     case 'add': {
+      if (entry.elements.has(op.element.id)) return { ok: false, error: 'Element already exists' };
       const element: BoardElement = {
         ...op.element,
-        createdBy: op.element.createdBy || userId,
+        createdBy: isOwner ? op.element.createdBy || userId : userId,
         version: 1,
         updatedAt: Date.now(),
       };
@@ -191,7 +196,9 @@ export function applyOperation(
     scheduleSave(boardId);
   }
 
-  return { ok: true };
+  const operation: Operation = op.type === 'add' || op.type === 'update'
+    ? { type: op.type, element: entry.elements.get(op.element.id)! } : op;
+  return { ok: true, operation };
 }
 
 const ownerCache = new Map<string, string>();

@@ -1,3 +1,4 @@
+import { useAuthStore } from '../store/auth';
 import { useBoardStore } from '../store/board';
 import type { LineStyle, Operation, BoardElement } from '../types';
 
@@ -21,15 +22,17 @@ export function PropertiesPanel({ sendOperation }: PropertiesPanelProps) {
   const updateElement = useBoardStore((s) => s.updateElement);
   const pushHistory = useBoardStore((s) => s.pushHistory);
   const removeElement = useBoardStore((s) => s.removeElement);
-  const setElementZIndex = useBoardStore((s) => s.setElementZIndex);
+  const userId = useAuthStore((s) => s.user?.id);
+  const isOwner = useBoardStore((s) => s.isOwner);
 
   const el = selectedId ? elements.get(selectedId) : null;
-  if (!el) return null;
+  if (!el || (!isOwner && el.createdBy !== userId)) return null;
 
   const handleUpdate = (changes: Partial<BoardElement>) => {
+    if (Object.entries(changes).every(([key, value]) => el[key as keyof BoardElement] === value)) return;
     const updated = { ...el, ...changes };
     updateElement(updated);
-    pushHistory({ type: 'update', element: updated });
+    pushHistory({ type: 'update', element: updated, previous: el });
     sendOperation({ type: 'update', element: updated });
   };
 
@@ -40,10 +43,7 @@ export function PropertiesPanel({ sendOperation }: PropertiesPanelProps) {
   };
 
   const handleZIndexChange = (newZ: number) => {
-    const updated = { ...el, zIndex: newZ };
-    setElementZIndex(el.id, newZ);
-    pushHistory({ type: 'update', element: updated });
-    sendOperation({ type: 'update', element: updated });
+    handleUpdate({ zIndex: Math.max(1, Math.min(10, newZ)) });
   };
 
   const isText = el.type === 'text';

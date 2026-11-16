@@ -1,12 +1,6 @@
 import { create } from 'zustand';
-import type { BoardElement, Participant, RemoteCursor, ConnectionState, Tool, LineStyle, BoardBackground } from '../types';
-
-type HistoryEntry = {
-  type: 'add' | 'update' | 'remove';
-  element: BoardElement;
-  previous?: BoardElement;
-  changes?: { before: BoardElement; after: BoardElement }[];
-};
+import type { BoardElement, Participant, RemoteCursor, ConnectionState, Tool, LineStyle, BoardBackground, HistoryEntry, Operation } from '../types';
+import { historyOperations } from '../utils/history';
 
 interface Viewport { x: number; y: number; scale: number; }
 
@@ -37,6 +31,7 @@ interface BoardStore {
   setElements: (elements: BoardElement[]) => void;
   applyRemoteOperation: (op: { type: 'add' | 'update' | 'remove' | 'clear'; element?: BoardElement; elementId?: string; }) => void;
   addElement: (element: BoardElement) => void;
+  addElements: (elements: BoardElement[]) => void;
   updateElement: (element: BoardElement) => void;
   removeElement: (id: string) => void;
   clearElements: () => void;
@@ -60,8 +55,8 @@ interface BoardStore {
   setConnection: (state: ConnectionState) => void;
   setIsOwner: (v: boolean) => void;
 
-  undo: () => HistoryEntry | null;
-  redo: () => HistoryEntry | null;
+  undo: () => Operation[];
+  redo: () => Operation[];
   pushHistory: (entry: HistoryEntry) => void;
   resetHistory: () => void;
   resetBoard: () => void;
@@ -114,6 +109,12 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
   addElement: (element) => set((state) => {
     const elements = new Map(state.elements);
     elements.set(element.id, element);
+    return { elements };
+  }),
+
+  addElements: (incoming) => set((state) => {
+    const elements = new Map(state.elements);
+    incoming.forEach((element) => elements.set(element.id, element));
     return { elements };
   }),
 
@@ -185,34 +186,32 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
 
   undo: () => {
     const { history, elements } = get();
-    if (history.length === 0) return null;
+    if (history.length === 0) return [];
     const entry = history[history.length - 1];
     const newElements = new Map(elements);
-    if (entry.type === 'add') newElements.delete(entry.element.id);
-    else if (entry.type === 'remove') newElements.set(entry.element.id, entry.element);
-    else if (entry.type === 'update') {
-      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
-        newElements.set(change.before.id, change.before);
-      }
+    const operations = historyOperations(entry, elements, true);
+    for (const op of operations) {
+      if (op.type === 'remove') newElements.delete(op.elementId);
+      else if (op.type === 'add' || op.type === 'update') newElements.set(op.element.id, op.element);
     }
-    set({ elements: newElements, history: history.slice(0, -1), future: [...get().future, entry] });
-    return entry;
+    const selectedIds = get().selectedIds.filter((id) => newElements.has(id));
+    set({ elements: newElements, selectedIds, selectedId: selectedIds[0] ?? null, history: history.slice(0, -1), future: [...get().future, entry] });
+    return operations;
   },
 
   redo: () => {
     const { future, elements } = get();
-    if (future.length === 0) return null;
+    if (future.length === 0) return [];
     const entry = future[future.length - 1];
     const newElements = new Map(elements);
-    if (entry.type === 'add') newElements.set(entry.element.id, entry.element);
-    else if (entry.type === 'remove') newElements.delete(entry.element.id);
-    else if (entry.type === 'update') {
-      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
-        newElements.set(change.after.id, change.after);
-      }
+    const operations = historyOperations(entry, elements, false);
+    for (const op of operations) {
+      if (op.type === 'remove') newElements.delete(op.elementId);
+      else if (op.type === 'add' || op.type === 'update') newElements.set(op.element.id, op.element);
     }
-    set({ elements: newElements, history: [...get().history, entry], future: future.slice(0, -1) });
-    return entry;
+    const selectedIds = get().selectedIds.filter((id) => newElements.has(id));
+    set({ elements: newElements, selectedIds, selectedId: selectedIds[0] ?? null, history: [...get().history, entry], future: future.slice(0, -1) });
+    return operations;
   },
 
   resetHistory: () => set({ history: [], future: [] }),

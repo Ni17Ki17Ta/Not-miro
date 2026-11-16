@@ -7,6 +7,7 @@ import { useBoardStore } from '../store/board';
 import { useSocket } from '../hooks/useSocket';
 import { useBoardSync } from '../hooks/useBoardSync';
 import { useHotkeys } from '../hooks/useHotkeys';
+import { useBoardClipboard } from '../hooks/useBoardClipboard';
 import { useImageInsertion } from '../hooks/useImageInsertion';
 import type { Point } from '../utils/drawing';
 import { Whiteboard } from '../components/Whiteboard';
@@ -31,6 +32,9 @@ export default function Board() {
 
   useSocket();
   const { sendOperation, sendCursor } = useBoardSync(board?.id || '', token);
+
+  const duplicate = useBoardClipboard(board?.id || '', user?.id || '', pastePointer, sendOperation);
+  const selectedIds = useBoardStore(s => s.selectedIds);
 
   const history = useBoardStore((s) => s.history);
   const future = useBoardStore((s) => s.future);
@@ -63,31 +67,11 @@ export default function Board() {
   }, [id, token, resetBoard, setViewport]);
 
   const handleUndo = () => {
-    const entry = undo();
-    if (!entry) return;
-    if (entry.type === 'add') {
-      sendOperation({ type: 'remove', elementId: entry.element.id, createdBy: user!.id });
-    } else if (entry.type === 'remove') {
-      sendOperation({ type: 'add', element: entry.element });
-    } else if (entry.type === 'update') {
-      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
-        sendOperation({ type: 'update', element: change.before });
-      }
-    }
+    for (const operation of undo()) sendOperation(operation.type === 'remove' ? { ...operation, createdBy: user!.id } : operation);
   };
 
   const handleRedo = () => {
-    const entry = redo();
-    if (!entry) return;
-    if (entry.type === 'add') {
-      sendOperation({ type: 'add', element: entry.element });
-    } else if (entry.type === 'remove') {
-      sendOperation({ type: 'remove', elementId: entry.element.id, createdBy: user!.id });
-    } else if (entry.type === 'update') {
-      for (const change of entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])) {
-        sendOperation({ type: 'update', element: change.after });
-      }
-    }
+    for (const operation of redo()) sendOperation(operation.type === 'remove' ? { ...operation, createdBy: user!.id } : operation);
   };
 
   const handleClear = () => {
@@ -123,7 +107,7 @@ export default function Board() {
             <span style={{ fontSize: 11, padding: '2px 8px', background: '#fff3cd', color: '#856404', borderRadius: 10 }}>Гость</span>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><ConnectionIndicator /><AdminLink /></div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button className="btn-secondary" onClick={duplicate} disabled={!selectedIds.length} title="Ctrl/Cmd+D">Дублировать</button><ConnectionIndicator /><AdminLink /></div>
       </div>
 
       <Toolbar

@@ -84,6 +84,14 @@ export type Operation =
   | { type: 'remove'; elementId: string; createdBy: string }
   | { type: 'clear'; byUserId: string };
 
+export interface HistoryEntry {
+  type: 'add' | 'update' | 'remove';
+  element: BoardElement;
+  elements?: BoardElement[];
+  previous?: BoardElement;
+  changes?: { before: BoardElement; after: BoardElement }[];
+}
+
 export interface Participant {
   socketId: string;
   userName: string;
