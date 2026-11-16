@@ -8,17 +8,19 @@ export interface AccessPayload {
   userId: string;
   name: string;
   type: 'access';
+  sessionVersion?: number;
 }
 
 export interface RefreshPayload {
   userId: string;
   type: 'refresh';
+  sessionVersion?: number;
 }
 
 // ============ Access token (15 минут) ============
 
-export function generateAccessToken(userId: string, name: string): string {
-  const payload: AccessPayload = { userId, name, type: 'access' };
+export function generateAccessToken(userId: string, name: string, sessionVersion = 0): string {
+  const payload: AccessPayload = { userId, name, type: 'access', sessionVersion };
   return jwt.sign(payload, config.JWT_SECRET, { expiresIn: '15m' });
 }
 
@@ -32,8 +34,8 @@ export function verifyAccessToken(token: string): AccessPayload {
 
 // ============ Refresh token (7 дней) ============
 
-export function generateRefreshToken(userId: string): string {
-  const payload: RefreshPayload = { userId, type: 'refresh' };
+export function generateRefreshToken(userId: string, sessionVersion = 0): string {
+  const payload: RefreshPayload = { userId, type: 'refresh', sessionVersion };
   return jwt.sign(payload, config.REFRESH_SECRET, { expiresIn: '7d' });
 }
 

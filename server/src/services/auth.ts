@@ -1,9 +1,10 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from '../prisma.js';
+import { accountSelect, AccountError, activeAccount, publicUser } from './account.js';
+import { recordRegistration } from './analytics.js';
 import {
   generateAccessToken,
   generateRefreshToken,
-  hashRefreshToken,
 } from './tokens.js';
 
 // ============ Типы ============
@@ -41,20 +42,18 @@ export async function registerUser(
 
   const hashedPassword = await bcrypt.hash(password, 12);
 
-  const user = await prisma.user.create({
-    data: { email: normalizedEmail, password: hashedPassword, name: name.trim() },
-    select: { id: true, email: true, name: true },
+  const user = await prisma.$transaction(async (tx) => {
+    const created = await tx.user.create({
+      data: { email: normalizedEmail, password: hashedPassword, name: name.trim() }, select: accountSelect,
+    });
+    await recordRegistration(tx);
+    return created;
   });
 
-  const accessToken = generateAccessToken(user.id, user.name);
-  const refreshToken = generateRefreshToken(user.id);
+  const accessToken = generateAccessToken(user.id, user.name, user.sessionVersion);
+  const refreshToken = generateRefreshToken(user.id, user.sessionVersion);
 
-  // Хэшируем refresh и сохраняем хэш в user'е отдельным полем? 
-  // Пока храним в памяти клиента (cookie), проверять будем через JWT-подпись.
-  // В будущем, если понадобится отзыв токенов — добавим таблицу RefreshToken.
-  await hashRefreshToken(refreshToken); // warm-up: вычисляем хэш (можно использовать для логирования)
-
-  return { user, accessToken, refreshToken };
+  return { user: publicUser(user), accessToken, refreshToken };
 }
 
 // ============ Логин ============
@@ -64,7 +63,7 @@ export async function loginUser(email: string, password: string): Promise<AuthRe
 
   const user = await prisma.user.findUnique({
     where: { email: normalizedEmail },
-    select: { id: true, email: true, name: true, password: true },
+    select: { ...accountSelect, password: true },
   });
 
   if (!user) {
@@ -77,11 +76,13 @@ export async function loginUser(email: string, password: string): Promise<AuthRe
     throw new AuthError('INVALID_CREDENTIALS', 'Неверный email или пароль', 401);
   }
 
-  const accessToken = generateAccessToken(user.id, user.name);
-  const refreshToken = generateRefreshToken(user.id);
+  if (user.blockedAt) throw new AccountError('ACCOUNT_BLOCKED', 'Доступ к аккаунту заблокирован', 403);
+
+  const accessToken = generateAccessToken(user.id, user.name, user.sessionVersion);
+  const refreshToken = generateRefreshToken(user.id, user.sessionVersion);
 
   return {
-    user: { id: user.id, email: user.email, name: user.name },
+    user: publicUser(user),
     accessToken,
     refreshToken,
   };
@@ -90,12 +91,5 @@ export async function loginUser(email: string, password: string): Promise<AuthRe
 // ============ Получить пользователя по ID (для /me) ============
 
 export async function getUserById(userId: string) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, email: true, name: true, createdAt: true },
-  });
-  if (!user) {
-    throw new AuthError('USER_NOT_FOUND', 'Пользователь не найден', 404);
-  }
-  return user;
+  return publicUser(await activeAccount(userId));
 }

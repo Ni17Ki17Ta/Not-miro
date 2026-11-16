@@ -6,6 +6,8 @@ import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Board from './pages/Board';
 import { Toasts } from './components/Toasts';
+import { useSiteActivity } from './hooks/useSiteActivity';
+import Admin from './pages/Admin';
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -52,6 +54,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  useSiteActivity();
   const tryRestore = useAuthStore((s) => s.tryRestore);
 
   useEffect(() => {
@@ -64,6 +67,7 @@ export default function App() {
         <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
         <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
         <Route path="/" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
+        <Route path="/admin" element={<PrivateRoute><Admin /></PrivateRoute>} />
         <Route path="/board/:id" element={<PrivateRoute><Board /></PrivateRoute>} />
         <Route path="/join/:token" element={<PrivateRoute><Board /></PrivateRoute>} />
         <Route

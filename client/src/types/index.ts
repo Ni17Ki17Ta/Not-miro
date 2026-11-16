@@ -1,4 +1,5 @@
 export interface User {
+  isAdmin?: boolean;
   id: string;
   email: string;
   name: string;

@@ -10,7 +10,9 @@ import { errorHandler } from '../middleware/error.js';
 vi.mock('../config.js', () => ({ config: { JWT_SECRET: 'test-access-secret-that-is-not-a-real-key',
   REFRESH_SECRET: 'test-refresh-secret-that-is-not-a-real-key', NODE_ENV: 'test' } }));
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock('../prisma.js', () => ({ prisma: { board: {
+vi.mock('../prisma.js', () => ({ prisma: { user: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
+  id: where.id, name: 'Test', email: `${where.id}@example.com`, sessionVersion: 0, blockedAt: null,
+})) }, board: {
   findUnique: vi.fn(async () => ({ id: 'board', ownerId: 'owner', title: 'Test', elements: '[]',
     inviteToken: 'invite', inviteExpiresAt: new Date('2099-01-01') })),
   update: vi.fn(async () => ({})),

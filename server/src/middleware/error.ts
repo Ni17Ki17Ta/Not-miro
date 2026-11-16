@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { logger } from '../logger.js';
 import { AuthError } from '../services/auth.js';
 import { BoardError } from '../services/boards.js';
+import { AccountError } from '../services/account.js';
 
 export function errorHandler(
   err: unknown,
@@ -24,7 +25,7 @@ export function errorHandler(
   }
 
   // Наши бизнес-ошибки
-  if (err instanceof AuthError) {
+  if (err instanceof AuthError || err instanceof AccountError) {
     res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }

@@ -12,6 +12,7 @@ import { logout } from '../api/auth';
 import { getErrorMessage } from '../api/client';
 import { toast } from '../components/Toasts';
 import type { BoardListItem } from '../types';
+import { AdminLink } from '../components/AdminLink';
 
 export default function Dashboard() {
   const [boards, setBoards] = useState<BoardListItem[]>([]);
@@ -114,6 +115,7 @@ export default function Dashboard() {
         <h1>Мои доски</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <span style={{ color: '#666' }}>{user?.name}</span>
+          <AdminLink />
           <button onClick={handleLogout} className="btn-secondary">
             Выйти
           </button>

@@ -7,7 +7,7 @@ import { generateRefreshToken } from '../services/tokens.js';
 
 vi.mock('../config.js', () => ({ config: { JWT_SECRET: 'test-access-secret-that-is-not-a-real-key',
   REFRESH_SECRET: 'test-refresh-secret-that-is-not-a-real-key', NODE_ENV: 'production' } }));
-vi.mock('../prisma.js', () => ({ prisma: { user: { findUnique: vi.fn(async () => ({ id: 'user', name: 'Test', email: 'test@example.com' })) } } }));
+vi.mock('../prisma.js', () => ({ prisma: { user: { findUnique: vi.fn(async () => ({ id: 'user', name: 'Test', email: 'test@example.com', sessionVersion: 0, blockedAt: null })) } } }));
 
 let server: Server;
 let base: string;

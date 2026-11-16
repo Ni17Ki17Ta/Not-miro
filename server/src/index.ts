@@ -10,8 +10,11 @@ import { Server as SocketServer } from 'socket.io';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
+import { cleanupAnalytics } from './services/analytics.js';
 import authRouter from './routes/auth.js';
 import boardsRouter from './routes/boards.js';
+import adminRouter from './routes/admin.js';
+import analyticsRouter from './routes/analytics.js';
 import { setupSocket } from './socket/index.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 
@@ -38,9 +41,15 @@ async function bootstrap() {
   // --- Routes ---
   app.use('/api/auth', authRouter);
   app.use('/api/boards', boardsRouter);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/analytics', analyticsRouter);
 
   // --- Socket.IO ---
   setupSocket(io);
+  const analyticsCleanup = setInterval(() => {
+    void cleanupAnalytics().catch((err) => logger.warn({ err }, 'Analytics cleanup failed'));
+  }, 60_000);
+  analyticsCleanup.unref();
 
   // --- Healthcheck ---
   app.get('/api/health', (_req, res) => {
@@ -69,6 +78,7 @@ async function bootstrap() {
 
   // --- Graceful shutdown ---
   const shutdown = async (signal: string) => {
+    clearInterval(analyticsCleanup);
     logger.info(`Received ${signal}, shutting down...`);
     io.close();
     server.close(async () => {

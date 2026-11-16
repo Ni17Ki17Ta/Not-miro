@@ -14,6 +14,39 @@ model User {
   name      String
   boards    Board[]
   createdAt DateTime @default(now())
+  blockedAt DateTime?
+  sessionVersion Int @default(0)
+  presence Presence[]
+}
+
+model Presence {
+  userId String
+  tabId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastActive DateTime
+  @@id([userId, tabId])
+  @@index([lastActive])
+}
+
+// Random, unlinked browser identifier. No IP, user-agent, URL or fingerprint.
+model Visitor {
+  id String @id
+  firstSeen DateTime @default(now())
+  lastSeen DateTime
+  lastVisitAt DateTime
+  @@index([lastSeen])
+}
+
+model AnalyticsDay {
+  date DateTime @id @db.Date
+  visits Int @default(0)
+  newVisitors Int @default(0)
+  registrations Int @default(0)
+}
+
+model AnalyticsState {
+  id String @id
+  startedAt DateTime @default(now())
 }
 
 model Board {

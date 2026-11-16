@@ -8,6 +8,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3001),
   CLIENT_URL: z.string().url().default('http://localhost:5173'),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  ADMIN_EMAIL: z.union([z.string().email(), z.literal('')]).default('').transform((email) => email.trim().toLowerCase()),
+  ADMIN_USER_ID: z.union([z.string().uuid(), z.literal('')]).default(''),
 });
 
 const parsed = schema.safeParse(process.env);

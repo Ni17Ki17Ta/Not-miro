@@ -9,7 +9,7 @@ import {
 } from '../services/tokens.js';
 import { requireAuth } from '../middleware/auth.js';
 import { authLimiter } from '../middleware/rateLimit.js';
-import { prisma } from '../prisma.js';
+import { activeAccount, AccountError, publicUser } from '../services/account.js';
 
 const router = Router();
 
@@ -78,22 +78,19 @@ router.post('/refresh', async (req: Request, res: Response, next: NextFunction) 
 
     const payload = verifyRefreshToken(token);
 
-    const user = await prisma.user.findUnique({
-      where: { id: payload.userId },
-      select: { id: true, name: true, email: true },
-    });
-    if (!user) {
-      res.clearCookie(REFRESH_COOKIE_NAME, { path: '/' });
-      res.status(401).json({ error: 'Пользователь не найден', code: 'USER_NOT_FOUND' });
-      return;
-    }
+    const user = await activeAccount(payload.userId, payload.sessionVersion ?? 0);
 
-    const accessToken = generateAccessToken(user.id, user.name);
-    const newRefreshToken = generateRefreshToken(user.id);
+    const accessToken = generateAccessToken(user.id, user.name, user.sessionVersion);
+    const newRefreshToken = generateRefreshToken(user.id, user.sessionVersion);
 
     res.cookie(REFRESH_COOKIE_NAME, newRefreshToken, cookieOptions);
-    res.json({ user, accessToken });
+    res.json({ user: publicUser(user), accessToken });
   } catch (err) {
+    if (err instanceof AccountError) {
+      res.clearCookie(REFRESH_COOKIE_NAME, { path: '/' });
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
     if (err instanceof Error && (err.name === 'TokenExpiredError' || err.name === 'JsonWebTokenError')) {
       res.clearCookie(REFRESH_COOKIE_NAME, { path: '/' });
       res.status(401).json({ error: 'Сессия истекла, войдите заново', code: 'SESSION_EXPIRED' });

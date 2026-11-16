@@ -83,4 +83,24 @@ describe('session restoration', () => {
     expect(refreshSession()).toBe(first);
     await first;
   });
+  it.each([['ACCOUNT_BLOCKED', 403], ['SESSION_REVOKED', 401], ['ACCOUNT_DELETED', 401]])('clears the active session for %s without refreshing it', async (code, status) => {
+    useAuthStore.getState().setAuth(session.user, session.accessToken);
+    const post = vi.spyOn(axios, 'post');
+    api.defaults.adapter = async (config) => {
+      throw new AxiosError('Access revoked', String(status), config, undefined, { status, data: { code } } as AxiosResponse);
+    };
+    await expect(api.get('/boards')).rejects.toBeInstanceOf(AxiosError);
+    expect(getAccessToken()).toBe(null);
+    expect(useAuthStore.getState().user).toBe(null);
+    expect(post).not.toHaveBeenCalled();
+  });
+  it.each([['USER_NOT_FOUND', 404], ['ADMIN_REQUIRED', 403]])('keeps authentication when an operation returns %s', async (code, status) => {
+    useAuthStore.getState().setAuth(session.user, session.accessToken);
+    api.defaults.adapter = async (config) => {
+      throw new AxiosError('Operation denied', String(status), config, undefined, { status, data: { code } } as AxiosResponse);
+    };
+    await expect(api.get('/admin/users/other')).rejects.toBeInstanceOf(AxiosError);
+    expect(getAccessToken()).toBe(session.accessToken);
+    expect(useAuthStore.getState().user).toEqual(session.user);
+  });
 });

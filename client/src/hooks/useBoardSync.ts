@@ -2,6 +2,8 @@ import { useEffect, useCallback } from 'react';
 import { useBoardStore } from '../store/board';
 import { getSocket } from '../socket/client';
 import type { BoardElement, Operation } from '../types';
+import { useNavigate } from 'react-router-dom';
+import { toast } from '../components/Toasts';
 
 interface JoinAck {
   ok: boolean;
@@ -10,6 +12,7 @@ interface JoinAck {
 }
 
 export function useBoardSync(boardId: string, inviteToken?: string) {
+  const navigate = useNavigate();
   const applyRemoteOperation = useBoardStore((s) => s.applyRemoteOperation);
   const setElements = useBoardStore((s) => s.setElements);
   const setIsOwner = useBoardStore((s) => s.setIsOwner);
@@ -21,6 +24,12 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
 
   useEffect(() => {
     const socket = getSocket();
+    const onDeleted = (data: { boardId: string }) => {
+      if (data.boardId !== boardId) return;
+      toast.info('Эта доска удалена администратором');
+      navigate('/', { replace: true });
+    };
+    socket.on('board-deleted', onDeleted);
 
     const doJoin = () => {
       socket.emit('join-board', { boardId, inviteToken }, (ack: JoinAck) => {
@@ -81,6 +90,7 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      socket.off('board-deleted', onDeleted);
       socket.off('board-state', onBoardState);
       socket.off('board-operation', onOperation);
       socket.off('participants', onParticipants);
@@ -93,6 +103,7 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
     };
   }, [
     boardId,
+    navigate,
     inviteToken,
     applyRemoteOperation,
     setElements,

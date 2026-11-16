@@ -13,6 +13,10 @@ let accessToken: string | null = null;
 let sessionRevision = 0;
 export function setAccessToken(token: string | null) { accessToken = token; sessionRevision++; }
 export function getAccessToken() { return accessToken; }
+export function invalidateSession() {
+  setAccessToken(null);
+  sessionListeners.forEach((listener) => listener(null));
+}
 
 const sessionListeners = new Set<(session: AuthResponse | null) => void>();
 let refreshPromise: Promise<AuthResponse> | null = null;
@@ -33,9 +37,9 @@ export function refreshSession(): Promise<AuthResponse> {
       return data;
     })
     .catch((error: unknown) => {
-      if (revision === sessionRevision && axios.isAxiosError(error) && error.response?.status === 401) {
-        setAccessToken(null);
-        sessionListeners.forEach((listener) => listener(null));
+      if (revision === sessionRevision && axios.isAxiosError(error)
+        && (error.response?.status === 401 || error.response?.data?.code === 'ACCOUNT_BLOCKED')) {
+        invalidateSession();
       }
       throw error;
     })
@@ -50,6 +54,11 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
+    const code = (error.response?.data as { code?: string } | undefined)?.code;
+    if (code === 'ACCOUNT_BLOCKED' || code === 'SESSION_REVOKED' || code === 'ACCOUNT_DELETED') {
+      invalidateSession();
+      return Promise.reject(error);
+    }
     const request = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
     if (!request || error.response?.status !== 401 || request._retry || /^\/auth\/(login|register|refresh|logout)(?:[/?]|$)/.test(request.url || '')) {
       return Promise.reject(error);

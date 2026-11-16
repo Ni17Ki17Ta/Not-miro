@@ -13,6 +13,7 @@ import { Whiteboard } from '../components/Whiteboard';
 import { Toolbar } from '../components/Toolbar';
 import { ParticipantsPanel } from '../components/ParticipantsPanel';
 import { ConnectionIndicator } from '../components/ConnectionIndicator';
+import { AdminLink } from '../components/AdminLink';
 import { BoardSettings } from '../components/BoardSettings';
 import { PropertiesPanel } from '../components/PropertiesPanel';
 import { toast } from '../components/Toasts';
@@ -122,7 +123,7 @@ export default function Board() {
             <span style={{ fontSize: 11, padding: '2px 8px', background: '#fff3cd', color: '#856404', borderRadius: 10 }}>Гость</span>
           )}
         </div>
-        <ConnectionIndicator />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><ConnectionIndicator /><AdminLink /></div>
       </div>
 
       <Toolbar

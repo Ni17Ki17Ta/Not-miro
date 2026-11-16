@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { connectSocket, disconnectSocket } from '../socket/client';
 import { useBoardStore } from '../store/board';
+import { invalidateSession } from '../api/client';
 
 /**
  * Управляет жизненным циклом Socket.IO-соединения.
@@ -42,6 +43,7 @@ export function useSocket() {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('connect_error', onConnectError);
+    socket.on('account-disabled', invalidateSession);
     socket.io.on('reconnect_attempt', onReconnectAttempt);
     socket.io.on('reconnect', onReconnect);
 
@@ -55,6 +57,7 @@ export function useSocket() {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('connect_error', onConnectError);
+      socket.off('account-disabled', invalidateSession);
       socket.io.off('reconnect_attempt', onReconnectAttempt);
       socket.io.off('reconnect', onReconnect);
       resetHistory();
