@@ -10,7 +10,7 @@
     "test": "vitest run",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate deploy",
+    "db:migrate": "node scripts/migrate-deploy.mjs",
     "admin:inspect": "tsx scripts/admin-account.ts"
   },
   "dependencies": {
