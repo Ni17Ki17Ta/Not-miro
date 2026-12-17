@@ -2,8 +2,8 @@ import type { Server, Socket } from 'socket.io';
 import { logger } from '../logger.js';
 import { checkBoardAccess } from '../services/boards.js';
 import {
-  getBoardElements,
-  applyOperation,
+  getBoardElements, getBoardSettings,
+  applyOperation,applyBatch,
   setBoardOwner,
   saveNow,
   type Operation,
@@ -82,7 +82,7 @@ export function setupHandlers(io: Server): void {
         setBoardOwner(data.boardId, board.ownerId);
 
         const elements = await getBoardElements(data.boardId);
-        socket.emit('board-state', { elements, isOwner });
+        socket.emit('board-state', { elements, isOwner, settings:getBoardSettings(data.boardId) });
 
         socket.to(data.boardId).emit('user-joined', {
           socketId: socket.id,
@@ -113,30 +113,25 @@ export function setupHandlers(io: Server): void {
       }
     });
 
+    const resync=()=>{
+      const id=socket.boardId;
+      if(!id)return;
+      socket.emit('error-msg',{code:'OP_REJECTED',message:'Операция отклонена. Доска обновлена с сервера.'});
+      void getBoardElements(id).then(elements=>{
+        if(socket.boardId===id)socket.emit('board-state',{elements,isOwner:socket.isOwner,settings:getBoardSettings(id)});
+      });
+    };
     socket.on('board-operation', (op: Operation) => {
       if (!socket.boardId || !socket.userId) return;
-      if (!op || typeof op !== 'object' || !('type' in op)) return;
-
       const result = applyOperation(socket.boardId, op, socket.userId);
-
-      if (!result.ok) {
-        socket.emit('error-msg', {
-          code: 'OP_REJECTED',
-          message: result.error || 'Операция отклонена',
-        });
-        return;
-      }
-
-      socket.to(socket.boardId).emit('board-operation', result.operation ?? op);
-
-      if (op.type === 'clear') {
-        void getBoardElements(socket.boardId).then((elements) => {
-          io.in(socket.boardId!).emit('board-state', {
-            elements,
-            isOwner: socket.isOwner ?? false,
-          });
-        });
-      }
+      if(!result.ok){resync();return;}
+      if(result.operation)socket.to(socket.boardId).emit('board-operation',result.operation);
+    });
+    socket.on('board-batch',ops=>{
+      if(!socket.boardId||!socket.userId)return;
+      const applied=applyBatch(socket.boardId,ops,socket.userId);
+      if(!applied){resync();return;}
+      socket.to(socket.boardId).emit('board-batch',applied);
     });
 
     // Принудительное сохранение перед закрытием вкладки

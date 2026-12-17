@@ -1,8 +1,9 @@
+import { settingsSchema } from './settingsSchema.js';
 import { operationSchema } from './operationSchema.js';
 import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
 
-export type ElementType = 'pen' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'sticky' | 'image' | 'triangle' | 'diamond' | 'star' | 'polyline';
+export type ElementType = 'pen' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'sticky' | 'image' | 'triangle' | 'diamond' | 'star' | 'polyline' | 'shape' | 'region' | 'compass';
 
 export interface BoardElement {
   id: string;
@@ -18,12 +19,15 @@ export interface BoardElement {
   strokeWidth: number;
   imageUrl?: string;
   zIndex?: number;
+  locked?: boolean;
   createdBy: string;
   version: number;
   updatedAt: number;
 }
 
+type Settings=ReturnType<typeof settingsSchema.parse>;
 export type Operation =
+  | {type:'settings';settings:Settings}
   | { type: 'add'; element: BoardElement }
   | { type: 'update'; element: BoardElement }
   | { type: 'remove'; elementId: string; createdBy: string }
@@ -31,6 +35,8 @@ export type Operation =
 
 interface BoardEntry {
   elements: Map<string, BoardElement>;
+  settings?:Settings;
+  saving?:Promise<void>;
   dirty: boolean;
   saveTimer: NodeJS.Timeout | null;
 }
@@ -39,14 +45,17 @@ const activeBoards = new Map<string, BoardEntry>();
 
 const SAVE_DEBOUNCE_MS = 500;
 
-async function loadElements(boardId: string): Promise<Map<string, BoardElement>> {
+const loading=new Map<string,Promise<BoardEntry>>();
+async function loadElements(boardId: string): Promise<BoardEntry> {
   const board = await prisma.board.findUnique({
     where: { id: boardId },
-    select: { elements: true },
+    select: { elements: true, settings:true },
   });
 
   const map = new Map<string, BoardElement>();
-  if (!board) return map;
+  const settings=settingsSchema.safeParse(board?.settings);
+  const entry:BoardEntry={elements:map,dirty:false,saveTimer:null,settings:settings.success?settings.data:undefined};
+  if (!board) return entry;
 
   try {
     const parsed = JSON.parse(board.elements);
@@ -61,15 +70,18 @@ async function loadElements(boardId: string): Promise<Map<string, BoardElement>>
     logger.error({ err, boardId }, 'Failed to parse elements from DB');
   }
 
-  return map;
+  return entry;
 }
 
 export async function getBoardElements(boardId: string): Promise<BoardElement[]> {
   let entry = activeBoards.get(boardId);
   if (!entry) {
-    const elements = await loadElements(boardId);
-    entry = { elements, dirty: false, saveTimer: null };
-    activeBoards.set(boardId, entry);
+    const pending=loading.get(boardId)??loadElements(boardId);
+    loading.set(boardId,pending);
+    try {
+      entry=await pending;
+      if(loading.get(boardId)===pending)activeBoards.set(boardId,entry);
+    } finally {if(loading.get(boardId)===pending)loading.delete(boardId);}
   }
   return Array.from(entry.elements.values());
 }
@@ -79,57 +91,51 @@ function scheduleSave(boardId: string) {
   if (!entry) return;
   if (entry.saveTimer) return;
 
-  entry.saveTimer = setTimeout(async () => {
-    const current = activeBoards.get(boardId);
-    if (!current) return;
-
-    if (!current.dirty) {
-      current.saveTimer = null;
-      return;
-    }
-
-    const elementsArray = Array.from(current.elements.values());
-    try {
-      await prisma.board.update({
-        where: { id: boardId },
-        data: { elements: JSON.stringify(elementsArray) },
-      });
-      current.dirty = false;
-      logger.info({ boardId, count: elementsArray.length }, 'Board saved (debounced)');
-    } catch (err) {
-      logger.error({ err, boardId }, 'Failed to save board');
-    } finally {
-      current.saveTimer = null;
-      if (current.dirty) scheduleSave(boardId);
-    }
-  }, SAVE_DEBOUNCE_MS);
+  entry.saveTimer=setTimeout(()=>{entry.saveTimer=null;void saveNow(boardId);},SAVE_DEBOUNCE_MS);
 }
 
-export async function saveNow(boardId: string): Promise<void> {
-  const entry = activeBoards.get(boardId);
-  if (!entry) return;
-  if (entry.saveTimer) {
-    clearTimeout(entry.saveTimer);
-    entry.saveTimer = null;
-  }
-  const elementsArray = Array.from(entry.elements.values());
-  try {
-    await prisma.board.update({
-      where: { id: boardId },
-      data: { elements: JSON.stringify(elementsArray) },
-    });
-    entry.dirty = false;
-    logger.info({ boardId, count: elementsArray.length }, 'Board saved (forced)');
-  } catch (err) {
-    logger.error({ err, boardId }, 'Failed to save board (forced)');
-  }
+export function getBoardSettings(boardId:string){return activeBoards.get(boardId)?.settings;}
+
+// A write that finishes late must never replace a newer snapshot.
+export async function saveNow(boardId:string):Promise<void>{
+  const entry=activeBoards.get(boardId);
+  if(!entry)return;
+  if(entry.saveTimer){clearTimeout(entry.saveTimer);entry.saveTimer=null;}
+  if(entry.saving)return entry.saving;
+  entry.saving=(async()=>{
+    while(entry.dirty&&activeBoards.get(boardId)===entry){
+      entry.dirty=false;
+      try{
+        await prisma.board.update({where:{id:boardId},data:{
+          elements:JSON.stringify([...entry.elements.values()]),settings:entry.settings,
+        }});
+      } catch(err){
+        logger.error({err,boardId},'Failed to save board');
+        entry.dirty=true;
+        if(activeBoards.get(boardId)===entry)scheduleSave(boardId);
+        break;
+      }
+    }
+  })().finally(()=>{entry.saving=undefined;});
+  return entry.saving;
 }
 
 export function applyOperation(
   boardId: string,
   op: Operation,
   userId: string,
+  deferred = false,
 ): { ok: boolean; error?: string; operation?: Operation } {
+  if(op?.type==='settings'){
+    const entry=activeBoards.get(boardId);
+    if(!entry||!checkIsOwner(boardId,userId))return {ok:false,error:'Только владелец может изменить оформление доски'};
+    const parsed=settingsSchema.safeParse(op.settings);
+    if(!parsed.success)return {ok:false,error:'Некорректные настройки доски'};
+    entry.settings=parsed.data;
+    entry.dirty=true;
+    if(!deferred)scheduleSave(boardId);
+    return {ok:true,operation:{type:'settings',settings:parsed.data}};
+  }
   const parsed = operationSchema.safeParse(op);
   if (!parsed.success) return { ok: false, error: 'Invalid operation' };
   op = parsed.data;
@@ -190,7 +196,8 @@ export function applyOperation(
 
   // ВАЖНО: для картинок сохраняем сразу, без debounce.
   // Иначе при быстром закрытии вкладки картинка теряется.
-  if (op.type === 'add' && op.element.type === 'image') {
+  if(deferred){ /* The batch schedules a save after validation. */ }
+  else if (op.type === 'add' && op.element.type === 'image') {
     void saveNow(boardId);
   } else {
     scheduleSave(boardId);
@@ -199,6 +206,21 @@ export function applyOperation(
   const operation: Operation = op.type === 'add' || op.type === 'update'
     ? { type: op.type, element: entry.elements.get(op.element.id)! } : op;
   return { ok: true, operation };
+}
+
+export function applyBatch(boardId:string, operations:unknown, userId:string):Operation[]|null {
+  const entry=activeBoards.get(boardId);
+  if(!entry||!Array.isArray(operations)||!operations.length||operations.length>300)return null;
+  const before={elements:entry.elements,settings:entry.settings,dirty:entry.dirty};
+  entry.elements=new Map(entry.elements);
+  const applied:Operation[]=[];
+  for(const candidate of operations){
+    const result=applyOperation(boardId,candidate,userId,true);
+    if(!result.ok){Object.assign(entry,before);return null;}
+    if(result.operation)applied.push(result.operation);
+  }
+  scheduleSave(boardId);
+  return applied;
 }
 
 const ownerCache = new Map<string, string>();
@@ -214,6 +236,7 @@ function checkIsOwner(boardId: string, userId: string): boolean {
 export function evictBoard(boardId: string) {
   const entry = activeBoards.get(boardId);
   if (entry?.saveTimer) clearTimeout(entry.saveTimer);
+  loading.delete(boardId);
   activeBoards.delete(boardId);
   ownerCache.delete(boardId);
 }
