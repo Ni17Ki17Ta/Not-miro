@@ -280,7 +280,7 @@ export function Sharing({
               <textarea
                 readOnly
                 value={
-                  '<iframe title="Not Miro" src="' +
+                  '<iframe title="ViNee" src="' +
                   shared +
                   '" width="960" height="600" loading="lazy"></iframe>'
                 }
@@ -289,7 +289,7 @@ export function Sharing({
                 className="btn-secondary"
                 onClick={() =>
                   void copyText(
-                    '<iframe title="Not Miro" src="' +
+                    '<iframe title="ViNee" src="' +
                       shared +
                       '" width="960" height="600" loading="lazy"></iframe>'
                   )

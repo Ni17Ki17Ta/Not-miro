@@ -1,3 +1,4 @@
+import { readPreference } from '../utils/preferences';
 import { defaultPermissions, type BoardRole, type Permissions } from '../../../server/src/services/accessPolicy';
 import type { FrameFormat } from '../boardTools/model';
 import { defaultSettings, defaultPersonal, personalSchema, type WorkspaceSettings, type PersonalSettings } from '../workspace/settings';
@@ -77,7 +78,7 @@ export interface BoardStore {
   resetBoard: () => void;
 }
 
-let personalKey = 'not-miro:personal';
+let personalKey = 'vinee:personal';
 
 function apply(state:BoardStore, ops:Operation[]){
   const elements=new Map(state.elements);
@@ -103,8 +104,8 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     return {personal};
   }),
   loadPersonal:userId=>{
-    personalKey='not-miro:personal:'+userId;
-    try{set({personal:personalSchema.parse(JSON.parse(localStorage.getItem(personalKey)??'null'))});}
+    personalKey='vinee:personal:'+userId;
+    try{set({personal:personalSchema.parse(JSON.parse(readPreference(personalKey)??'null'))});}
     catch {set({personal:defaultPersonal});}
   },
   tool: 'select',

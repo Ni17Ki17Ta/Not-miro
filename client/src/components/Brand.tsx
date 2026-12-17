@@ -1,11 +1,7 @@
+import wordmark from '../assets/vinee-wordmark.webp';
+
 export function Brand() {
-  return <div className="brand">
-    <svg viewBox="0 0 42 40" width="38" height="36" aria-hidden="true">
-      <path d="M5 31 12 9c1-3 5-3 6 0l1 20c0 3 4 3 5 0L32 8c1-3 5-2 5 1l-1 22"
-        fill="none" stroke="currentColor" strokeWidth="5.6" strokeLinecap="round" />
-    </svg>
-    Not Miro
-  </div>;
+  return <img className="brand" src={wordmark} width={480} height={144} alt="ViNee" />;
 }
 
 /** A freehand sketch layered over a sheet of graph paper. */

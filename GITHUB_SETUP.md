@@ -17,7 +17,7 @@ git config --global user.email "you@example.com"
 
 ## 3. Создание пустого репозитория
 
-Откройте https://github.com/new и создайте репозиторий с именем `not-miro`.
+Откройте https://github.com/new и создайте репозиторий с именем `vinee`.
 **Не** ставьте галочки «Add a README», «Add .gitignore» и «Choose a license» — эти файлы уже есть в проекте.
 
 ## 4. Вариант A — HTTPS + Personal Access Token
@@ -27,7 +27,7 @@ git config --global user.email "you@example.com"
 3. В папке проекта выполните:
 
 ```bash
-git remote add origin https://github.com/USERNAME/not-miro.git
+git remote add origin https://github.com/USERNAME/vinee.git
 git branch -M main
 git push -u origin main
 ```
@@ -52,7 +52,7 @@ ssh -T git@github.com
 4. Подключите репозиторий и отправьте код:
 
 ```bash
-git remote add origin git@github.com:USERNAME/not-miro.git
+git remote add origin git@github.com:USERNAME/vinee.git
 git branch -M main
 git push -u origin main
 ```

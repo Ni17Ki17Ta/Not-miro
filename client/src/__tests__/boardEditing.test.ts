@@ -3,6 +3,8 @@ import { useBoardStore } from '../store/board';
 import type { BoardElement } from '../types';
 import { cloneSelection, decodeSelection, encodeSelection, selectionCenter, CLIPBOARD_PREFIX } from '../utils/clipboard';
 import { exportSizing } from '../utils/exportSizing';
+import { backupBlob, readBackup } from '../workspace/backup';
+import { defaultSettings } from '../workspace/settings';
 const rect: BoardElement = { id: 'original', type: 'rect', x: 10, y: 20, width: 40, height: 30, color: '#000', strokeWidth: 2, zIndex: 5, createdBy: 'owner', version: 1, updatedAt: 1 };
 beforeEach(() => useBoardStore.getState().resetBoard());
 describe('selection clipboard', () => {
@@ -13,6 +15,11 @@ describe('selection clipboard', () => {
     expect(decoded[0]).not.toHaveProperty('id');
     expect(decoded[0]).not.toHaveProperty('createdBy');
     expect(decodeSelection('ordinary text')).toBeNull();
+  });
+  it('accepts a clipboard selection from the previous brand', () => {
+    const encoded = encodeSelection([rect]);
+    const old = 'NOT_MIRO_ELEMENTS_V1\n' + encoded.slice(CLIPBOARD_PREFIX.length);
+    expect(decodeSelection(old)).toEqual(decodeSelection(encoded));
   });
   it('gives each clone a fresh ID and authenticated author while preserving relative positions', () => {
     let id = 0;
@@ -66,5 +73,14 @@ describe('whole board PNG sizing', () => {
       const s=exportSizing(bounds);expect(s.pixelWidth).toBeLessThanOrEqual(8192);expect(s.pixelHeight).toBeLessThanOrEqual(8192);
       expect(s.pixelWidth*s.pixelHeight).toBeLessThanOrEqual(20_000_000);
     }
+  });
+});
+
+describe('ViNee backups', () => {
+  it('writes the new brand and reads previously exported boards', async () => {
+    const saved = JSON.parse(await backupBlob([rect], defaultSettings).text());
+    expect(saved.format).toBe('vinee');
+    const old = new File([JSON.stringify({ ...saved, format: 'not-miro' })], 'board.json');
+    await expect(readBackup(old)).resolves.toMatchObject({ elements: [rect] });
   });
 });

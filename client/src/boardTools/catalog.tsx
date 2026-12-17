@@ -1,3 +1,4 @@
+import { readPreference } from '../utils/preferences';
 import { useState } from 'react';
 import {
   ArrowRight,
@@ -130,18 +131,18 @@ export function framesMenu(pick: (format: FrameFormat) => void) {
   );
 }
 
-export const toolDragType = 'application/x-not-miro-tool';
+export const toolDragType = 'application/x-vinee-tool';
 const defaults = toolCatalog.map(([id]) => id);
 function layout(key: string, fallback: WidgetTool[]) {
   try {
-    const values = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const values = JSON.parse(readPreference(key) ?? 'null');
     if (Array.isArray(values))
       return [...new Set(values.filter((x) => defaults.includes(x)))] as WidgetTool[];
   } catch {}
   return fallback;
 }
 export function useToolsLayout(user: string) {
-  const key = 'not-miro:tools:' + user;
+  const key = 'vinee:tools:' + user;
   const [custom, setOrder] = useState(() => layout(key, [])),
     [pinned, setPinned] = useState(() => layout(key + ':pinned', []));
   const order = [...custom, ...defaults.filter((id) => !custom.includes(id))];

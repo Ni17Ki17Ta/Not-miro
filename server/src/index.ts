@@ -81,7 +81,7 @@ async function bootstrap() {
 
   // --- Start ---
   server.listen(config.PORT, () => {
-    logger.info(`🚀 Not Miro server: http://localhost:${config.PORT}`);
+    logger.info(`🚀 ViNee server: http://localhost:${config.PORT}`);
   });
 
   // --- Graceful shutdown ---

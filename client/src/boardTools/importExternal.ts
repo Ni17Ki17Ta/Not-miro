@@ -1,3 +1,4 @@
+import { isBoardBackup } from '../workspace/backup';
 import type { BoardElement } from '../types';
 import { validateElements } from '../utils/validation';
 import { defaultSettings, settingsSchema, type WorkspaceSettings } from '../workspace/settings';
@@ -17,7 +18,7 @@ export async function readStructuredBoard(file: File, source: 'miro' | 'holst'):
   if (file.size > 32 * 1024 * 1024)
     throw new Error('Файл слишком большой. Ограничение для JSON — 32 МБ.');
   const raw = JSON.parse(await file.text());
-  if (raw?.format === 'not-miro' && raw.version === 1) {
+  if (isBoardBackup(raw)) {
     const settings = settingsSchema.safeParse(raw.settings);
     return {
       elements: validateElements(raw.elements),

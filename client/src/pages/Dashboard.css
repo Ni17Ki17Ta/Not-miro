@@ -45,7 +45,6 @@
 @media (max-width: 650px) {
   .dashboard { padding-top: max(14px, env(safe-area-inset-top)); }
   .dashboard-header { gap: 6px; margin-bottom: 15px; }
-  .dashboard-header .brand { font-size: 20px; gap: 6px; }
   .dashboard-account { gap: 4px; }
   .dashboard-account > span, .dashboard-account .admin-link span { display: none; }
   .dashboard-account .admin-link { padding: 0; width: 44px; }

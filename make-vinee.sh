@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Генератор скелета проекта «Not Miro». Запуск: bash make-not-miro.sh
+# Генератор скелета проекта «ViNee». Запуск: bash make-vinee.sh
 set -euo pipefail
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-ROOT="not-miro"
+ROOT="vinee"
 
-rm -rf "$ROOT" not-miro.zip
+rm -rf "$ROOT" vinee.zip
 mkdir -p "$ROOT"
 cd "$ROOT"
 
@@ -46,7 +46,7 @@ touch client/src/__tests__/boardReducer.test.ts
 # ---------- Корневые конфиги ----------
 cat > package.json <<'EOF'
 {
-  "name": "not-miro",
+  "name": "vinee",
   "version": "0.1.0",
   "private": true,
   "workspaces": [
@@ -171,7 +171,7 @@ EOF
 # ---------- Server ----------
 cat > server/package.json <<'EOF'
 {
-  "name": "not-miro-server",
+  "name": "vinee-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -253,7 +253,7 @@ EOF
 # ---------- Client ----------
 cat > client/package.json <<'EOF'
 {
-  "name": "not-miro-client",
+  "name": "vinee-client",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -338,7 +338,7 @@ cat > client/index.html <<'EOF'
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Not Miro</title>
+    <title>ViNee</title>
   </head>
   <body>
     <div id="root"></div>
@@ -360,7 +360,7 @@ EOF
 
 # ---------- Документация ----------
 cat > README.md <<'EOF'
-# Not Miro
+# ViNee
 
 Коллаборативная онлайн-доска в стиле Miro.
 
@@ -385,7 +385,7 @@ docker compose up
 ## Структура
 
 ```
-not-miro/
+vinee/
 ├── package.json
 ├── README.md
 ├── GITHUB_SETUP.md
@@ -395,7 +395,7 @@ not-miro/
 ├── .prettierrc
 ├── .env.example
 ├── docker-compose.yml
-├── make-not-miro.sh
+├── make-vinee.sh
 ├── shared/
 │   └── types.ts
 ├── server/
@@ -459,7 +459,7 @@ git config --global user.email "you@example.com"
 
 ## 3. Создание пустого репозитория
 
-Откройте https://github.com/new и создайте репозиторий с именем `not-miro`.
+Откройте https://github.com/new и создайте репозиторий с именем `vinee`.
 **Не** ставьте галочки «Add a README», «Add .gitignore» и «Choose a license» — эти файлы уже есть в проекте.
 
 ## 4. Вариант A — HTTPS + Personal Access Token
@@ -469,7 +469,7 @@ git config --global user.email "you@example.com"
 3. В папке проекта выполните:
 
 ```bash
-git remote add origin https://github.com/USERNAME/not-miro.git
+git remote add origin https://github.com/USERNAME/vinee.git
 git branch -M main
 git push -u origin main
 ```
@@ -494,7 +494,7 @@ ssh -T git@github.com
 4. Подключите репозиторий и отправьте код:
 
 ```bash
-git remote add origin git@github.com:USERNAME/not-miro.git
+git remote add origin git@github.com:USERNAME/vinee.git
 git branch -M main
 git push -u origin main
 ```
@@ -524,14 +524,14 @@ git push
 EOF
 
 # ---------- Копия этого скрипта внутрь проекта ----------
-cp "$SELF" make-not-miro.sh
-chmod +x make-not-miro.sh
+cp "$SELF" make-vinee.sh
+chmod +x make-vinee.sh
 
 # ---------- Git + ZIP ----------
 git init -q -b main
 git add .
-git -c user.name="Not Miro Bot" -c user.email="bot@not-miro.local" commit -q -m "init: project skeleton"
+git -c user.name="ViNee Bot" -c user.email="bot@vinee.local" commit -q -m "init: project skeleton"
 
 cd ..
-zip -rq not-miro.zip not-miro/ -x "*/node_modules/*"
-echo "Готово: $(pwd)/not-miro.zip"
+zip -rq vinee.zip vinee/ -x "*/node_modules/*"
+echo "Готово: $(pwd)/vinee.zip"

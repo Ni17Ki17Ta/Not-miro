@@ -1,3 +1,4 @@
+import { readPreference } from '../utils/preferences';
 import { useState } from 'react';
 import { Brush as BrushIcon, Eraser, Highlighter, Pen, Pencil, PenTool, Search, Shrink, BrushCleaning } from 'lucide-react';
 import { paths, shapes } from '../drawing';
@@ -71,12 +72,12 @@ export function EraserCatalog({ done }: { done: () => void }) {
   </div>;
 }
 
-const recentKey = 'not-miro:recent-shapes';
+const recentKey = 'vinee:recent-shapes';
 const categories = [...new Set(shapes.map(item => item.category))];
 
 function recentShapes() {
   try {
-    const ids: unknown = JSON.parse(localStorage.getItem(recentKey) ?? '[]');
+    const ids: unknown = JSON.parse(readPreference(recentKey) ?? '[]');
     return Array.isArray(ids) ? ids.flatMap(id => shapes.filter(item => item.id === id)).slice(0, 6) : [];
   } catch { return []; }
 }

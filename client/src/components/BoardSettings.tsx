@@ -1,3 +1,4 @@
+import { readPreference } from '../utils/preferences';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import { useBoardStore } from '../store/board';
@@ -17,10 +18,10 @@ function Sample({ settings, title, active, pick }: {
   </button>;
 }
 
-const colorKey = 'not-miro:recent-paper-colors';
+const colorKey = 'vinee:recent-paper-colors';
 function recentColors(): string[] {
   try {
-    const values: unknown = JSON.parse(localStorage.getItem(colorKey) ?? '[]');
+    const values: unknown = JSON.parse(readPreference(colorKey) ?? '[]');
     if (Array.isArray(values)) return values.filter(c => typeof c === 'string' && /^#[a-f0-9]{6}$/i.test(c)).slice(0, 7);
   } catch { /* Storage is optional. */ }
   return [];

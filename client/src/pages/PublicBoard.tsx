@@ -80,7 +80,7 @@ export default function PublicBoard() {
       <main className="board-message">
         <h1>Доска недоступна</h1>
         <p>{error}</p>
-        <Link to="/login">Войти в Not Miro</Link>
+        <Link to="/login">Войти в ViNee</Link>
       </main>
     );
   if (!title) return <p className="board-message">Загрузка доски…</p>;

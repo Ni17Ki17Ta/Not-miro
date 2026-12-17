@@ -1,3 +1,4 @@
+import { readPreference } from '../utils/preferences';
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -88,7 +89,7 @@ export function Activity({
     []
   );
   const [pinned, setPinned] = useState(
-    () => localStorage.getItem('not-miro:note-pin:' + userId) === '1'
+    () => readPreference('vinee:note-pin:' + userId) === '1'
   );
   const role = useBoardStore((s) => s.role),
     rules = useBoardStore((s) => s.permissions),
@@ -272,7 +273,7 @@ export function Activity({
                 className="icon-btn"
                 aria-label={pinned ? 'Открепить заметку' : 'Закрепить заметку'}
                 onClick={() => {
-                  localStorage.setItem('not-miro:note-pin:' + userId, pinned ? '0' : '1');
+                  localStorage.setItem('vinee:note-pin:' + userId, pinned ? '0' : '1');
                   setPinned(!pinned);
                 }}
               >

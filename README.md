@@ -1,4 +1,4 @@
-# Not Miro
+# ViNee
 
 > Коллаборативная доска в стиле Miro — с авторизацией, своими досками, приглашениями по ссылке и синхронизацией в реальном времени.
 
@@ -7,8 +7,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](./LICENSE)
 
-![Not Miro — дашборд](./docs/screenshot-dashboard.png)
-![Not Miro — холст](./docs/screenshot-board.png)
+![ViNee — дашборд](./docs/screenshot-dashboard.png)
+![ViNee — холст](./docs/screenshot-board.png)
 
 ---
 

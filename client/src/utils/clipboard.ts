@@ -2,8 +2,10 @@ import { normalizeLinks } from '../boardTools/model';
 import type { BoardElement } from '../types';
 import { bounds } from '../drawing/bounds';
 import { elementBounds, translateElement, type Point } from './drawing';
-export const CLIPBOARD_PREFIX = 'NOT_MIRO_ELEMENTS_V1\n';
 import { validateElements } from './validation';
+
+export const CLIPBOARD_PREFIX = 'VINEE_ELEMENTS_V1\n';
+const previousPrefix = 'NOT_MIRO_ELEMENTS_V1\n';
 export function encodeSelection(elements: BoardElement[]): string {
   const ids = new Map(elements.map((el, index) => [el.id, String(index)]));
   const content = elements.map(({ id, createdBy, version, updatedAt, ...el }) => ({
@@ -14,9 +16,10 @@ export function encodeSelection(elements: BoardElement[]): string {
   return CLIPBOARD_PREFIX + JSON.stringify(content);
 }
 export function decodeSelection(text: string): BoardElement[] | null {
-  if (!text.startsWith(CLIPBOARD_PREFIX)) return null;
+  const prefix = [CLIPBOARD_PREFIX, previousPrefix].find((candidate) => text.startsWith(candidate));
+  if (!prefix) return null;
   if (text.length > 4_000_000) throw new Error('Слишком большой фрагмент');
-  const data: unknown = JSON.parse(text.slice(CLIPBOARD_PREFIX.length));
+  const data: unknown = JSON.parse(text.slice(prefix.length));
   if (!Array.isArray(data) || !data.length || data.length > 100)
     throw new Error('Можно вставить от 1 до 100 объектов');
   const parsed = validateElements(

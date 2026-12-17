@@ -62,7 +62,7 @@ export function convertWordPreview(assetId: string, input: Uint8Array): Promise<
 }
 
 async function convert(content: Uint8Array) {
-  const dir = await mkdtemp(join(tmpdir(), 'not-miro-word-'));
+  const dir = await mkdtemp(join(tmpdir(), 'vinee-word-'));
   try {
     const executable =
       process.env.LIBREOFFICE_PATH || (existsSync(bundled) ? bundled : systemOffice);
