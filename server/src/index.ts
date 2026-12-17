@@ -1,3 +1,5 @@
+import boardFiles from './routes/boardFiles.js';
+import workspaceRouter from './routes/workspace.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -35,11 +37,17 @@ async function bootstrap() {
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cors({ origin: config.CLIENT_URL, credentials: true }));
   // УВЕЛИЧЕНО до 25 МБ для картинок base64
-  app.use(express.json({ limit: '25mb' })); 
+  app.use(express.json({ limit: '25mb' }));
   app.use(cookieParser());
 
   // --- Routes ---
+  app.get('/view/:token', (_req, res, next) => {
+    res.removeHeader('X-Frame-Options');
+    next();
+  });
   app.use('/api/auth', authRouter);
+  app.use('/api/workspace/:id/files', boardFiles);
+  app.use('/api/workspace', workspaceRouter);
   app.use('/api/boards', boardsRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/analytics', analyticsRouter);

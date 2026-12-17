@@ -1,3 +1,5 @@
+import { allows } from '../../../server/src/services/accessPolicy';
+import { updateContainer, isFrame, frameAt } from '../boardTools/model';
 import type { BoardElement as El, HistoryEntry, Operation } from '../types';
 import { useBoardStore } from '../store/board';
 import { toast } from '../components/Toasts';
@@ -9,11 +11,16 @@ import { elementSchema } from '../../../server/src/socket/operationSchema';
 export type Edit = { add?: El[]; remove?: El[]; update?: El[]; settings?: WorkspaceSettings };
 export type Commit = (edit: Edit) => boolean;
 export const state = useBoardStore.getState;
-export const editable = (e: El, user: string) => state().isOwner || e.createdBy === user;
+export const editable = (e: El, user: string) =>
+  allows(state().role, 'editor') && (state().isOwner || e.createdBy === user);
 export const selection = () => state().selectedIds.flatMap((id) => state().elements.get(id) ?? []);
 export function createCommit(user: string, send: (op: Operation) => void): Commit {
   return ({ add = [], remove = [], update = [], settings }) => {
     const s = state();
+    if (!allows(s.role, 'editor')) {
+      toast.error('Требуются права редактора');
+      return false;
+    }
     if (!s.ready || s.connection !== 'connected') {
       toast.error('Дождитесь подключения к доске');
       return false;
@@ -28,9 +35,40 @@ export function createCommit(user: string, send: (op: Operation) => void): Commi
       toast.error('Слишком сложный объект или недопустимые параметры');
       return false;
     }
+    const movingFrames = new Set(update.filter(isFrame).map((el) => el.id));
+    update = update.map((el) => {
+      const previous = s.elements.get(el.id);
+      if (
+        !previous ||
+        movingFrames.has(el.frameId ?? '') ||
+        (el.x === previous.x && el.y === previous.y)
+      )
+        return el;
+      return updateContainer(el, s.elements);
+    });
+    const removedFrames = new Set(remove.filter(isFrame).map((el) => el.id));
+    const pending = new Set(update.map((el) => el.id)),
+      deleted = new Set(remove.map((el) => el.id));
+    const frames = add.filter(isFrame);
+    for (const el of s.elements.values()) {
+      if (isFrame(el) || pending.has(el.id) || deleted.has(el.id) || !editable(el, user)) continue;
+      if (el.frameId && removedFrames.has(el.frameId)) {
+        update.push({ ...el, frameId: '' });
+        continue;
+      }
+      if (!el.frameId && frames.length) {
+        const b = bounds(el),
+          f = frameAt(frames, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+        if (f) update.push({ ...el, frameId: f.id });
+      }
+    }
+    add = add.map((el) => (el.frameId || isFrame(el) ? el : updateContainer(el, s.elements)));
     const entries: HistoryEntry[] = [];
     const ops: Operation[] = [];
-    remove = remove.filter((e) => s.elements.has(e.id) && editable(e, user));
+    remove = remove.filter(
+      (e) =>
+        s.elements.has(e.id) && (editable(e, user) || allows(s.role, s.permissions.removeOthers))
+    );
     if (remove.length) {
       entries.push({ type: 'remove', element: remove[0], elements: remove });
       for (const e of remove) ops.push({ type: 'remove', elementId: e.id, createdBy: user });

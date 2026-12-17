@@ -4,6 +4,7 @@ import { useAuthStore } from './store/auth';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
+const PublicBoard = lazy(() => import('./pages/PublicBoard'));
 const Board=lazy(()=>import('./pages/Board'));
 import { Toasts } from './components/Toasts';
 import { useSiteActivity } from './hooks/useSiteActivity';
@@ -70,6 +71,7 @@ export default function App() {
         <Route path="/admin" element={<PrivateRoute><Admin /></PrivateRoute>} />
         <Route path="/board/:id" element={<PrivateRoute><Suspense fallback={<div role="status">Загрузка доски…</div>}><Board /></Suspense></PrivateRoute>} />
         <Route path="/join/:token" element={<PrivateRoute><Suspense fallback={<div role="status">Загрузка доски…</div>}><Board /></Suspense></PrivateRoute>} />
+        <Route path="/view/:token" element={<Suspense fallback={<div role="status">Загрузка доски…</div>}><PublicBoard /></Suspense>} />
         <Route
           path="*"
           element={

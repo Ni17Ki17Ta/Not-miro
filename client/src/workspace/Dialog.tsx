@@ -11,7 +11,7 @@ export function Dialog({
 }: {
   title: string;
   children: ReactNode;
-  footer: ReactNode;
+  footer?: ReactNode;
   onClose: () => void;
   busy?: boolean;
 }) {
@@ -43,7 +43,7 @@ export function Dialog({
           </button>
         </header>
         <div className="ws-scroll">{children}</div>
-        <footer>{footer}</footer>
+        {footer && <footer>{footer}</footer>}
       </div>
     </dialog>
   );

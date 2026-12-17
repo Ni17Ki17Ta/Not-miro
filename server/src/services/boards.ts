@@ -1,3 +1,10 @@
+import {
+  boardPermissions,
+  inviteRole,
+  roleSchema,
+  type BoardRole,
+  type Permissions,
+} from './accessPolicy.js';
 import crypto from 'node:crypto';
 import { prisma } from '../prisma.js';
 
@@ -5,7 +12,7 @@ export class BoardError extends Error {
   constructor(
     public code: string,
     message: string,
-    public status: number = 400,
+    public status: number = 400
   ) {
     super(message);
     this.name = 'BoardError';
@@ -46,68 +53,71 @@ export async function createBoard(userId: string, title: string) {
 // ============ Все доски пользователя ============
 
 export async function getUserBoards(userId: string) {
-  return prisma.board.findMany({
-    where: { ownerId: userId },
+  const boards = await prisma.board.findMany({
+    where: { OR: [{ ownerId: userId }, { members: { some: { userId } } }] },
     orderBy: { updatedAt: 'desc' },
     select: {
       id: true,
       title: true,
+      ownerId: true,
       inviteToken: true,
       createdAt: true,
       updatedAt: true,
+      coverFrameId: true,
     },
   });
+  return boards.map(({ ownerId, inviteToken, ...board }) => ({
+    ...board,
+    inviteToken: ownerId === userId ? inviteToken : '',
+    isOwner: ownerId === userId,
+  }));
 }
-
-// ============ Одна доска (только владелец) ============
-
 export async function getBoardById(boardId: string, userId: string) {
-  const board = await prisma.board.findUnique({ where: { id: boardId } });
-  if (!board) {
-    throw new BoardError('BOARD_NOT_FOUND', 'Доска не найдена', 404);
-  }
-  if (board.ownerId !== userId) {
-    throw new BoardError('FORBIDDEN', 'Нет доступа к этой доске', 403);
-  }
-  return {
-    id: board.id,
-    title: board.title,
-    inviteToken: board.inviteToken,
-    inviteExpiresAt: board.inviteExpiresAt,
-    elements: JSON.parse(board.elements),
-    createdAt: board.createdAt,
-    updatedAt: board.updatedAt,
-  };
+  const access = await checkBoardAccess(boardId, userId);
+  return boardResponse(access.board, access.role, access.permissions);
 }
-
-// ============ Доступ по invite-токену ============
-
-export async function getBoardByInviteToken(token: string) {
+export async function getBoardByInviteToken(token: string, userId?: string) {
   const board = await prisma.board.findUnique({ where: { inviteToken: token } });
-  if (!board) {
-    throw new BoardError('INVITE_INVALID', 'Приглашение недействительно', 404);
-  }
-  if (board.inviteExpiresAt < new Date()) {
-    throw new BoardError('INVITE_EXPIRED', 'Срок действия приглашения истёк', 410);
-  }
+  if (!board) throw new BoardError('INVITE_INVALID', 'Приглашение недействительно', 404);
+  const role =
+    board.ownerId === userId
+      ? 'owner'
+      : inviteRole(board.publicRole, board.inviteExpiresAt >= new Date(), !!userId);
+  if (!role) throw new BoardError('FORBIDDEN', 'Доступ по ссылке закрыт', 403);
+  return boardResponse(board, role, boardPermissions(board.permissions));
+}
+function boardResponse(
+  board: {
+    id: string;
+    title: string;
+    ownerId: string;
+    inviteToken: string;
+    inviteExpiresAt: Date;
+    createdAt: Date;
+    updatedAt: Date;
+    elements: string;
+    settings: unknown;
+  },
+  role: BoardRole,
+  permissions: Permissions
+) {
   return {
     id: board.id,
     title: board.title,
-    inviteToken: board.inviteToken,
+    inviteToken: role === 'owner' ? board.inviteToken : '',
     inviteExpiresAt: board.inviteExpiresAt,
-    elements: JSON.parse(board.elements),
     createdAt: board.createdAt,
     updatedAt: board.updatedAt,
+    elements: JSON.parse(board.elements),
+    settings: board.settings,
+    role,
+    permissions,
   };
 }
 
 // ============ Обновление доски (только владелец) ============
 
-export async function updateBoard(
-  boardId: string,
-  userId: string,
-  data: { title?: string; elements?: unknown[] },
-) {
+export async function updateBoard(boardId: string, userId: string, data: { title?: string }) {
   const board = await prisma.board.findUnique({ where: { id: boardId } });
   if (!board) {
     throw new BoardError('BOARD_NOT_FOUND', 'Доска не найдена', 404);
@@ -120,7 +130,6 @@ export async function updateBoard(
     where: { id: boardId },
     data: {
       ...(data.title !== undefined && { title: data.title.trim() || 'Без названия' }),
-      ...(data.elements !== undefined && { elements: JSON.stringify(data.elements) }),
     },
     select: {
       id: true,
@@ -170,30 +179,27 @@ export async function regenerateInviteToken(boardId: string, userId: string) {
 
 // ============ Проверка доступа (для сокетов) ============
 
-export async function checkBoardAccess(
-  boardId: string,
-  userId: string,
-  inviteToken?: string,
-): Promise<{ isOwner: boolean; board: { id: string; title: string; ownerId: string } }> {
+export async function checkBoardAccess(boardId: string, userId?: string, token?: string) {
   const board = await prisma.board.findUnique({ where: { id: boardId } });
-  if (!board) {
-    throw new BoardError('BOARD_NOT_FOUND', 'Доска не найдена', 404);
+  if (!board) throw new BoardError('BOARD_NOT_FOUND', 'Доска не найдена', 404);
+  let role: BoardRole | null = board.ownerId === userId ? 'owner' : null;
+  if (!role && userId && prisma.boardMember) {
+    const membership = await prisma.boardMember.findUnique({
+      where: { boardId_userId: { boardId, userId } },
+    });
+    const parsed = roleSchema.safeParse(membership?.role);
+    if (parsed.success) role = parsed.data;
   }
-
-  const isOwner = board.ownerId === userId;
-  if (isOwner) {
-    return {
-      isOwner: true,
-      board: { id: board.id, title: board.title, ownerId: board.ownerId },
-    };
-  }
-
-  if (inviteToken && board.inviteToken === inviteToken && board.inviteExpiresAt >= new Date()) {
-    return {
-      isOwner: false,
-      board: { id: board.id, title: board.title, ownerId: board.ownerId },
-    };
-  }
-
-  throw new BoardError('FORBIDDEN', 'Нет доступа к этой доске', 403);
+  role ??= inviteRole(
+    board.publicRole,
+    !!token && board.inviteToken === token && board.inviteExpiresAt >= new Date(),
+    !!userId
+  );
+  if (!role) throw new BoardError('FORBIDDEN', 'Нет доступа к этой доске', 403);
+  return {
+    board,
+    role,
+    isOwner: role === 'owner',
+    permissions: boardPermissions(board.permissions),
+  };
 }

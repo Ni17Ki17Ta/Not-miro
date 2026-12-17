@@ -1,3 +1,8 @@
+import { drawObjects } from '../canvas/render';
+import { bounds } from '../drawing';
+import { ImportDialog } from '../boardTools/ImportDialog';
+import { Profile } from '../boardTools/Sharing';
+import './BoardTools.css';
 import { ArrowUpRight, LogOut, Plus, Trash2, RotateCw, Link2, LayoutPanelTop, Pencil } from 'lucide-react';
 import { Brand, IdeaSketch } from '../components/Brand';
 import './Dashboard.css';
@@ -13,12 +18,58 @@ import {
   buildInviteUrl,
 } from '../api/boards';
 import { logout } from '../api/auth';
-import { getErrorMessage } from '../api/client';
+import { api, getErrorMessage } from '../api/client';
 import { toast } from '../components/Toasts';
-import type { BoardListItem } from '../types';
+import type { BoardElement, BoardListItem } from '../types';
 import { AdminLink } from '../components/AdminLink';
 
+function BoardCover({ id }: { id: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [present, setPresent] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api
+      .get<{ frame?: BoardElement; elements: BoardElement[] }>('/workspace/' + id + '/cover', {
+        signal: controller.signal,
+      })
+      .then(({ data }) => {
+        const target = canvas.current,
+          ctx = target?.getContext('2d');
+        if (!data.frame || !target || !ctx || controller.signal.aborted) return;
+        const box = bounds(data.frame);
+        const scale = Math.min(116 / Math.max(1, box.width), 68 / Math.max(1, box.height));
+        const view = {
+          scale,
+          x: target.width / 2 - (box.x + box.width / 2) * scale,
+          y: target.height / 2 - (box.y + box.height / 2) * scale,
+        };
+        const paint = () => {
+          if (controller.signal.aborted) return;
+          ctx.clearRect(0, 0, target.width, target.height);
+          drawObjects(ctx, data.elements, view, target.width, target.height, paint);
+        };
+        setPresent(true);
+        paint();
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [id]);
+  return (
+    <div className={'card-cover' + (present ? ' card-cover-frame' : '')}>
+      <canvas
+        ref={canvas}
+        hidden={!present}
+        width={124}
+        height={76}
+        aria-label="Обложка из фрейма"
+      />
+      {!present && <LayoutPanelTop size={23} />}
+    </div>
+  );
+}
+
 export default function Dashboard() {
+  const [importOpen, setImportOpen] = useState(false);
   const [boards, setBoards] = useState<BoardListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -139,11 +190,14 @@ export default function Dashboard() {
   };
 
   return <main className="dashboard">
+    {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
     <div className="dashboard-wrap">
       <header className="dashboard-header">
         <Brand />
         <div className="dashboard-account">
           <span>{user?.name}</span>
+          <button className="btn-secondary" onClick={() => setImportOpen(true)}>Импорт доски</button>
+          <Profile />
           <AdminLink />
           <button onClick={handleLogout} aria-label="Выйти" title="Выйти" className="icon-btn"><LogOut size={18}/></button>
         </div>
@@ -167,12 +221,12 @@ export default function Dashboard() {
           {boards.map((board) => (
             <article key={board.id} className="board-card">
               <Link to={`/board/${board.id}`} aria-label={`Открыть доску «${board.title}»`} className="board-card-link">
-                <div className="card-cover"><LayoutPanelTop size={23}/></div>
+                {board.coverFrameId ? <BoardCover id={board.id} /> : <div className="card-cover"><LayoutPanelTop size={23}/></div>}
                 <ArrowUpRight size={20} />
                 <h2 title={board.title}>{board.title}</h2>
                 <p>Обновлено {new Date(board.updatedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
               </Link>
-              <div className="card-actions">
+              {board.isOwner !== false && <div className="card-actions">
                 <button onClick={() => handleInvite(board)} className="invite-button" title="Скопировать ссылку-приглашение"><Link2 size={17}/>Пригласить</button>
                 <button onClick={() => setAction({kind: 'regenerate', board})} className="icon-btn" disabled={busyId === board.id}
                   aria-label="Обновить ссылку" title="Обновить ссылку"><RotateCw size={17}/></button>
@@ -180,7 +234,7 @@ export default function Dashboard() {
                   aria-label="Переименовать доску" title="Переименовать доску"><Pencil size={17}/></button>
                 <button onClick={() => setAction({kind: 'delete', board})} disabled={busyId === board.id} className="icon-btn remove-board"
                   aria-label="Удалить доску" title="Удалить доску"><Trash2 size={17}/></button>
-              </div>
+              </div>}
             </article>
           ))}
         </section>}

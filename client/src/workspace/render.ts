@@ -1,3 +1,4 @@
+import { paintWidget } from '../boardTools/paint';
 import type { BoardElement } from '../types';
 import { bounds } from '../drawing/bounds';
 import { paths } from '../drawing/paint';
@@ -18,7 +19,26 @@ const paint = (color?: string) =>
 
 export function svgElement(el: BoardElement, index: number) {
   let body: string;
-  if (el.type === 'text' || el.type === 'sticky') {
+  if (el.widget) {
+    const w = el.width ?? 1,
+      h = el.height ?? 1;
+    const widget = el.widget;
+    if (widget.kind === 'connector') {
+      const [x, y, a, b] = el.points ?? [0, 0, w, h];
+      body = `<line x1="${x}" y1="${y}" x2="${a}" y2="${b}" stroke="${paint(el.color)}" stroke-width="${el.strokeWidth}"/>`;
+    } else {
+      const c = document.createElement('canvas'),
+        s = Math.min(2, 1200 / Math.max(w, h)),
+        pad = widget.kind === 'frame' ? 30 : 0;
+      c.width = Math.max(1, Math.ceil(w * s));
+      c.height = Math.max(1, Math.ceil((h + pad) * s));
+      const ctx = c.getContext('2d')!;
+      ctx.scale(s, s);
+      ctx.translate(0, pad);
+      paintWidget(ctx, el);
+      body = `<image y="${-pad}" width="${w}" height="${h + pad}" href="${c.toDataURL('image/png')}"/>`;
+    }
+  } else if (el.type === 'text' || el.type === 'sticky') {
     const size = el.fontSize || 16;
     body =
       (el.type === 'sticky'

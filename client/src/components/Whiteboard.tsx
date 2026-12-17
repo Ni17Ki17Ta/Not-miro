@@ -1,7 +1,9 @@
+import { getSocket } from '../socket/client';
+import { contents, day, formats, timelineScale } from '../boardTools/model';
 import { useEffect, useRef, useState } from 'react';
 import { useBoardStore } from '../store/board';
 import type { BoardElement as El } from '../types';
-import { bounds, fillRegion } from '../drawing';
+import { bounds, fillRegion, localPoint } from '../drawing';
 import { dragBounds, type Point } from '../utils/drawing';
 import { drawBackground } from '../workspace/background';
 import type { Rect, View } from '../workspace/settings';
@@ -34,6 +36,7 @@ type Gesture =
   | { kind: 'box' | 'area' | 'text'; start: Point; end: Point }
   | { kind: 'erase'; points: Point[] }
   | { kind: 'draw'; start: Point; element: El }
+  | { kind: 'timeline'; start: Point; item: El; preview: El; eventId: string }
   | { kind: 'move'; start: Point; items: El[]; preview: El[]; guides: { gx?: number; gy?: number } }
   | { kind: 'handle'; start: Point; item: El; handle: string; preview: El };
 type Pattern = { el: El; step: number; hover?: Point; shift?: boolean };
@@ -42,6 +45,7 @@ interface Props {
   commit: Commit;
   sendCursor: (x: number, y: number) => void;
   onPointerPosition: (p: Point) => void;
+  onActivate?: (el: El) => void;
   onMenu: (p: Point) => void;
   selectingArea: boolean;
   onArea: (rect?: Rect) => void;
@@ -59,12 +63,14 @@ export function Whiteboard({
   sendCursor,
   onPointerPosition,
   onMenu,
+  onActivate,
   selectingArea,
   onArea,
 }: Props) {
   const surface = useRef<HTMLCanvasElement>(null);
   const tool = useBoardStore((s) => s.tool),
     shape = useBoardStore((s) => s.options.shape);
+  const [rotating, setRotating] = useState(false);
   const [hint, setHint] = useState('');
   const [text, setText] = useState<El | null>(null);
   const gesture = useRef<Gesture | null>(null),
@@ -105,11 +111,26 @@ export function Whiteboard({
     ctx.clearRect(0, 0, w, h);
     drawBackground(ctx, v, w, h, s.settings, { theme: s.personal.theme });
     let objects = items();
-    const moving = g?.kind === 'move' ? g.preview : g?.kind === 'handle' ? [g.preview] : [];
+    const moving =
+      g?.kind === 'move'
+        ? g.preview
+        : g?.kind === 'handle' || g?.kind === 'timeline'
+          ? [g.preview]
+          : [];
     if (moving.length) {
       const replacements = new Map(moving.map((e) => [e.id, e]));
       objects = objects.map((e) => replacements.get(e.id) ?? e);
     }
+    if (
+      objects.some(({ widget }) => {
+        const now = Date.now();
+        return (
+          ((widget?.kind === 'dice' || widget?.kind === 'wheel') && now - widget.rolledAt < 950) ||
+          (widget?.kind === 'flip' && now - (widget.flippedAt ?? 0) < 320)
+        );
+      })
+    )
+      refresh();
     drawObjects(ctx, text ? objects.filter((e) => e.id !== text.id) : objects, v, w, h, refresh);
     if (g?.kind === 'draw') drawObjects(ctx, [g.element], v, w, h, refresh);
     const staged = pattern.current;
@@ -147,10 +168,21 @@ export function Whiteboard({
       ctx.strokeRect(p.x - 2, p.y - 2, box.width * v.scale + 4, box.height * v.scale + 4);
       ctx.setLineDash([]);
       if (selected.every((e) => editable(e, userId)))
-        for (const point of Object.values(handles(selected, v.scale))) {
+        for (const [name, point] of Object.entries(handles(selected, v.scale))) {
           const a = screen(point, v);
           ctx.beginPath();
-          ctx.arc(a.x, a.y, 5, 0, Math.PI * 2);
+          if (name === 'rotate') {
+            ctx.arc(a.x, a.y, 7, -0.85, Math.PI * 1.67);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(a.x + 4, a.y - 9);
+            ctx.lineTo(a.x + 5, a.y - 4);
+            ctx.lineTo(a.x + 10, a.y - 6);
+            ctx.stroke();
+            continue;
+          }
+          if (name.startsWith('resize')) ctx.rect(a.x - 4, a.y - 4, 8, 8);
+          else ctx.arc(a.x, a.y, 5, 0, Math.PI * 2);
           ctx.fillStyle = '#fffdf8';
           ctx.fill();
           ctx.stroke();
@@ -494,6 +526,17 @@ export function Whiteboard({
         suppress.current = true;
         refresh();
       }, 550);
+    if (s.role === 'viewer' || s.role === 'commenter') {
+      const hit = pick(items(), from, 5 / s.viewport.scale);
+      if (hit && s.tool === 'select') {
+        choose(hit, false);
+        refresh();
+        return;
+      }
+      gesture.current = { kind: 'pan', start: at, view: s.viewport };
+      refresh();
+      return;
+    }
     if (selectingArea && !space.current && e.button === 0)
       gesture.current = { kind: 'area', start: from, end: from };
     else if (s.tool === 'hand' || space.current || e.button === 1)
@@ -501,7 +544,7 @@ export function Whiteboard({
     else if (s.tool === 'select') {
       const picked = selection(),
         h = Object.entries(handles(picked, s.viewport.scale)).find(
-          ([, point]) => distance(from, point) < 10 / s.viewport.scale
+          ([, point]) => distance(from, point) < 14 / s.viewport.scale
         );
       if (h && editable(picked[0], userId))
         gesture.current = {
@@ -514,7 +557,25 @@ export function Whiteboard({
       else {
         const el = pick(items(), from, 6 / s.viewport.scale);
         choose(el, e.shiftKey);
-        const selected = selection().filter((item) => editable(item, userId) && !item.locked);
+        if (el?.widget?.kind === 'timeline' && !el.locked && editable(el, userId) && !e.shiftKey) {
+          const q = localPoint(el, from),
+            scale = timelineScale(el.widget.events, el.width ?? 560);
+          const event = scale.dated[Math.floor((q.y - 68) / 24)];
+          if (event && q.x >= scale.x(event.start) - 4 && q.y < 68 + scale.dated.length * 24) {
+            gesture.current = {
+              kind: 'timeline',
+              start: from,
+              item: el,
+              preview: el,
+              eventId: event.id,
+            };
+            refresh();
+            return;
+          }
+        }
+        const selected = contents(s.elements, s.selectedIds).filter(
+          (item) => editable(item, userId) && (!item.locked || !s.selectedIds.includes(item.id))
+        );
         if (el && selected.length)
           gesture.current = {
             kind: 'move',
@@ -525,6 +586,24 @@ export function Whiteboard({
           };
         if (!el) gesture.current = { kind: 'box', start: from, end: from };
       }
+    } else if (s.tool === 'frame') {
+      const f = formats[s.frameFormat];
+      const element = {
+        ...baseElement(p, userId, 'widget'),
+        width: f.width,
+        height: f.height,
+        fill: '#fffdfb',
+        zIndex: 10,
+        widget: {
+          kind: 'frame' as const,
+          format: s.frameFormat,
+          title:
+            'Фрейм ' +
+            ([...s.elements.values()].filter((item) => item.widget?.kind === 'frame').length + 1),
+          hidden: false,
+        },
+      };
+      gesture.current = { kind: 'draw', start: p, element };
     } else if (s.tool === 'eraser') gesture.current = { kind: 'erase', points: [from] };
     else if (s.tool === 'text') gesture.current = { kind: 'text', start: p, end: p };
     else if (
@@ -586,6 +665,12 @@ export function Whiteboard({
     if (activePointer.current !== undefined && activePointer.current !== e.pointerId) return;
     const p = world(at, s.viewport),
       g = gesture.current;
+    const rotatingHere =
+      s.tool === 'select' &&
+      Object.entries(handles(selection(), s.viewport.scale)).some(
+        ([name, point]) => name === 'rotate' && distance(p, point) < 14 / s.viewport.scale
+      );
+    setRotating(rotatingHere);
     if (performance.now() - lastCursor.current > 80) {
       lastCursor.current = performance.now();
       sendCursor(p.x, p.y);
@@ -598,6 +683,31 @@ export function Whiteboard({
       s.setViewport({ ...g.view, x: g.view.x + at.x - g.start.x, y: g.view.y + at.y - g.start.y });
     if (g?.kind === 'move' && distance(g.start, p) > 2 / s.viewport.scale)
       Object.assign(g, align(g.items, p.x - g.start.x, p.y - g.start.y, e.altKey));
+    if (g?.kind === 'timeline' && g.item.widget?.kind === 'timeline') {
+      const widget = g.item.widget,
+        scale = timelineScale(widget.events, g.item.width ?? 560);
+      const dx = localPoint(g.item, p).x - localPoint(g.item, g.start).x;
+      const shift = Math.round((dx * (scale.end - scale.start)) / (scale.span * day)) * day;
+      const moveDate = (date: string) => {
+        const t = Date.parse(date) + shift;
+        return Number.isFinite(t) && t >= Date.UTC(1000, 0, 1) && t <= Date.UTC(9999, 11, 31)
+          ? new Date(t).toISOString().slice(0, 10)
+          : date;
+      };
+      g.preview = shift
+        ? {
+            ...g.item,
+            widget: {
+              ...widget,
+              events: widget.events.map((event) =>
+                event.id === g.eventId
+                  ? { ...event, start: moveDate(event.start), end: moveDate(event.end) }
+                  : event
+              ),
+            },
+          }
+        : g.item;
+    }
     if (g?.kind === 'handle') g.preview = transform(g.item, g.handle, p, g.start, e.shiftKey);
     if (g?.kind === 'box' || g?.kind === 'area' || g?.kind === 'text') g.end = p;
     if (
@@ -626,7 +736,8 @@ export function Whiteboard({
           }
         }
         g.element = { ...el };
-      } else g.element = stretch(el, snap(p, e.altKey), g.start, e.shiftKey);
+      } else if (el.widget?.kind !== 'frame' || el.widget.format === 'free')
+        g.element = stretch(el, snap(p, e.altKey), g.start, e.shiftKey);
     }
     refresh();
   }
@@ -673,6 +784,34 @@ export function Whiteboard({
       if (distance(g.points.at(-1)!, p) > 0) g.points.push(p);
       commit(erase(g.points, userId));
     }
+    if (
+      g?.kind === 'move' &&
+      distance(g.start, p) < 3 / s.viewport.scale &&
+      g.items.length === 1 &&
+      g.items[0].widget?.kind === 'dice'
+    ) {
+      getSocket().emit('roll-widget', g.items[0].id);
+    }
+    if (
+      g?.kind === 'move' &&
+      distance(g.start, p) < 3 / s.viewport.scale &&
+      g.items.length === 1 &&
+      g.items[0].widget?.kind === 'flip'
+    ) {
+      const el = g.items[0];
+      const widget = el.widget!;
+      if (widget.kind === 'flip')
+        commit({
+          update: [
+            { ...el, widget: { ...widget, flipped: !widget.flipped, flippedAt: Date.now() } },
+          ],
+        });
+    }
+    if (g?.kind === 'timeline' && g.preview !== g.item) {
+      const current = s.elements.get(g.item.id);
+      if (current?.widget === g.item.widget)
+        commit({ update: [{ ...current!, widget: g.preview.widget }] });
+    }
     if (g?.kind === 'move') {
       commit({
         update: g.preview.flatMap((moved, i) => {
@@ -690,9 +829,23 @@ export function Whiteboard({
         }),
       });
     }
-    if (g?.kind === 'handle') commit({ update: [g.preview] });
+    if (g?.kind === 'handle') {
+      const el = g.preview;
+      if (el.widget?.kind === 'connector' && (g.handle === 'start' || g.handle === 'end')) {
+        const target = pick(
+          items().filter((item) => item.id !== el.id && item.widget?.kind !== 'connector'),
+          p,
+          10 / s.viewport.scale
+        );
+        commit({ update: [{ ...el, widget: { ...el.widget, [g.handle]: target?.id } }] });
+      } else commit({ update: [el] });
+    }
     if (g?.kind === 'draw') {
-      const el = g.element;
+      const el =
+        g.element.type !== 'pen' &&
+        (g.element.widget?.kind !== 'frame' || g.element.widget.format === 'free')
+          ? stretch(g.element, snap(p, e.altKey), g.start, e.shiftKey)
+          : g.element;
       if (el.type === 'pen' && el.points?.length === 2) {
         el.points.push(0.01, 0);
         el.pressures!.push(el.pressures![0]);
@@ -702,7 +855,10 @@ export function Whiteboard({
         (el.type === 'line' && (el.points?.length ?? 0) >= 4) ||
         ((el.width ?? 0) > 1 && (el.height ?? 0) > 1)
       )
-        commit({ add: [el] });
+        if (commit({ add: [el] }) && el.widget?.kind === 'frame') {
+          s.setTool('select');
+          s.setSelected(el.id);
+        }
     }
     if (g?.kind === 'text') {
       const b = dragBounds(g.start, g.end);
@@ -717,9 +873,10 @@ export function Whiteboard({
         fontFamily: s.fontFamily,
       });
     }
-    if (!g && s.tool === 'bucket') fill(p);
+    if (!g && (s.role === 'owner' || s.role === 'editor') && s.tool === 'bucket') fill(p);
     if (
       !g &&
+      (s.role === 'owner' || s.role === 'editor') &&
       (s.tool === 'compass' ||
         s.tool === 'polyline' ||
         (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape)))
@@ -734,6 +891,7 @@ export function Whiteboard({
       const now = performance.now();
       if (prev && now - prev.at < 340 && distance(prev.p, at) < 16 && prev.id === el?.id) {
         if (pattern.current) finishPattern();
+        else if (el?.widget) onActivate?.(el);
         else if (
           el &&
           (el.type === 'text' || el.type === 'sticky') &&
@@ -760,6 +918,7 @@ export function Whiteboard({
       <canvas
         className="board-surface"
         aria-label="Холст доски"
+        title={rotating ? 'Повернуть' : undefined}
         data-board-surface
         tabIndex={0}
         ref={surface}

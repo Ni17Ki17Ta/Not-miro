@@ -1,3 +1,5 @@
+import { defaultPermissions, type BoardRole, type Permissions } from '../../../server/src/services/accessPolicy';
+import type { FrameFormat } from '../boardTools/model';
 import { defaultSettings, defaultPersonal, personalSchema, type WorkspaceSettings, type PersonalSettings } from '../workspace/settings';
 import {initialOptions, switchPreset, type ToolOptions} from './presets';
 import { create } from 'zustand';
@@ -7,6 +9,9 @@ import { historyOperations } from '../utils/history';
 interface Viewport { x: number; y: number; scale: number; }
 
 export interface BoardStore {
+  frameFormat: FrameFormat;
+  role: BoardRole;
+  permissions: Permissions;
   settings: WorkspaceSettings;
   personal: PersonalSettings;
   options: ToolOptions;
@@ -88,6 +93,7 @@ function apply(state:BoardStore, ops:Operation[]){
 }
 
 export const useBoardStore = create<BoardStore>((set, get) => ({
+  frameFormat: 'free', role: 'owner', permissions: defaultPermissions,
   elements: new Map(),
   ready:false, settings:defaultSettings, personal:defaultPersonal, options:initialOptions,
   setOptions: patch=>set(s=>switchPreset(s,s.tool,patch)),
@@ -234,6 +240,7 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
 
   resetBoard: () => set({
     tool:'select',settings:defaultSettings,ready:false,
+    role: 'viewer', permissions: defaultPermissions,
     elements: new Map(), selectedId: null, selectedIds: [], cursors: new Map(),
     participants: [], history: [], future: [], isOwner: false,
     viewport: { x: 0, y: 0, scale: 1 },

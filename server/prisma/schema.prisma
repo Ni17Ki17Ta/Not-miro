@@ -13,6 +13,7 @@ model User {
   password  String
   name      String
   boards    Board[]
+  boardMemberships BoardMember[]
   createdAt DateTime @default(now())
   blockedAt DateTime?
   sessionVersion Int @default(0)
@@ -57,10 +58,43 @@ model Board {
   inviteToken     String   @unique
   inviteExpiresAt DateTime
   settings        Json?
+  publicRole      String?
+  permissions     Json?
+  collaboration   Json?
+  coverFrameId    String?
+  members         BoardMember[]
+  assets          BoardFile[]
   elements        String   @default("[]")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   @@index([ownerId])
   @@index([inviteToken])
+}
+
+model BoardMember {
+  boardId String
+  userId String
+  role String
+  board Board @relation(fields:[boardId], references:[id], onDelete:Cascade)
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  @@id([boardId,userId])
+  @@index([userId])
+}
+model BoardFile {
+  id String @id @default(uuid())
+  boardId String
+  board Board @relation(fields:[boardId],references:[id],onDelete:Cascade)
+  name String
+  mime String
+  content Bytes
+  previews BoardFilePage[]
+  @@index([boardId])
+}
+model BoardFilePage {
+  fileId String
+  page Int
+  file BoardFile @relation(fields:[fileId], references:[id], onDelete:Cascade)
+  content Bytes
+  @@id([fileId,page])
 }

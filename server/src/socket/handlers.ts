@@ -1,9 +1,19 @@
+import { randomInt } from 'node:crypto';
+import {
+  allows,
+  defaultPermissions,
+  type BoardRole,
+  type Permissions,
+} from '../services/accessPolicy.js';
+import { reactionSchema } from '../services/collaborationState.js';
 import type { Server, Socket } from 'socket.io';
 import { logger } from '../logger.js';
 import { checkBoardAccess } from '../services/boards.js';
 import {
-  getBoardElements, getBoardSettings,
-  applyOperation,applyBatch,
+  getBoardElements,
+  getBoardSettings,
+  applyOperation,
+  applyBatch,
   setBoardOwner,
   saveNow,
   type Operation,
@@ -24,6 +34,10 @@ interface AuthSocket extends Socket {
   userName?: string;
   boardId?: string;
   isOwner?: boolean;
+  role?: BoardRole;
+  rules?: Permissions;
+  inviteToken?: string;
+  lastReaction?: number;
   cursorColor?: string;
 }
 
@@ -61,10 +75,10 @@ export function setupHandlers(io: Server): void {
           return;
         }
 
-        const { isOwner, board } = await checkBoardAccess(
+        const { isOwner, board, role, permissions } = await checkBoardAccess(
           data.boardId,
           socket.userId,
-          data.inviteToken,
+          data.inviteToken
         );
 
         if (socket.boardId && socket.boardId !== data.boardId) {
@@ -78,11 +92,20 @@ export function setupHandlers(io: Server): void {
         socket.join(data.boardId);
         socket.boardId = data.boardId;
         socket.isOwner = isOwner;
+        socket.role = role ?? (isOwner ? 'owner' : 'editor');
+        socket.rules = permissions ?? defaultPermissions;
+        socket.inviteToken = data.inviteToken;
 
         setBoardOwner(data.boardId, board.ownerId);
 
         const elements = await getBoardElements(data.boardId);
-        socket.emit('board-state', { elements, isOwner, settings:getBoardSettings(data.boardId) });
+        socket.emit('board-state', {
+          elements,
+          isOwner,
+          settings: getBoardSettings(data.boardId),
+          role: socket.role,
+          permissions: socket.rules,
+        });
 
         socket.to(data.boardId).emit('user-joined', {
           socketId: socket.id,
@@ -113,25 +136,153 @@ export function setupHandlers(io: Server): void {
       }
     });
 
-    const resync=()=>{
-      const id=socket.boardId;
-      if(!id)return;
-      socket.emit('error-msg',{code:'OP_REJECTED',message:'Операция отклонена. Доска обновлена с сервера.'});
-      void getBoardElements(id).then(elements=>{
-        if(socket.boardId===id)socket.emit('board-state',{elements,isOwner:socket.isOwner,settings:getBoardSettings(id)});
+    const resync = () => {
+      const id = socket.boardId;
+      if (!id) return;
+      socket.emit('error-msg', {
+        code: 'OP_REJECTED',
+        message: 'Операция отклонена. Доска обновлена с сервера.',
+      });
+      void getBoardElements(id).then((elements) => {
+        if (socket.boardId === id)
+          socket.emit('board-state', {
+            elements,
+            isOwner: socket.isOwner,
+            settings: getBoardSettings(id),
+            role: socket.role,
+            permissions: socket.rules,
+          });
       });
     };
+    const edit = async (ops: Operation[], batch: boolean) => {
+      const boardId = socket.boardId,
+        userId = socket.userId;
+      if (!boardId || !userId || !ops.length || ops.length > 300) return;
+      try {
+        const access = await checkBoardAccess(boardId, userId, socket.inviteToken);
+        if (!socket.connected || socket.boardId !== boardId || !socket.rooms.has(boardId)) return;
+        const role = access.role ?? (access.isOwner ? 'owner' : 'editor'),
+          rules = access.permissions ?? defaultPermissions;
+        const elements = new Map((await getBoardElements(boardId)).map((e) => [e.id, e]));
+        if (!socket.connected || socket.boardId !== boardId || !socket.rooms.has(boardId)) return;
+        if (!allows(role, 'editor')) {
+          resync();
+          return;
+        }
+        for (const op of ops) {
+          if (!op || typeof op !== 'object') {
+            resync();
+            return;
+          }
+          if (op.type === 'add' || op.type === 'update' || op.type === 'remove') {
+            const id = op.type === 'remove' ? op.elementId : op.element?.id;
+            const prev = elements.get(id);
+            const next = op.type === 'remove' ? undefined : op.element;
+            if (
+              op.type === 'remove' &&
+              prev &&
+              prev.createdBy !== userId &&
+              !allows(role, rules.removeOthers)
+            ) {
+              resync();
+              return;
+            }
+            if (
+              next &&
+              (next.locked ?? false) !== (prev?.locked ?? false) &&
+              !allows(role, rules.lock)
+            ) {
+              resync();
+              return;
+            }
+            const hidden = (e: typeof prev) => e?.widget?.kind === 'frame' && e.widget.hidden;
+            if (next && !!hidden(next) !== !!hidden(prev) && !allows(role, rules.hideFrames)) {
+              resync();
+              return;
+            }
+          }
+        }
+        const elevated = allows(role, rules.removeOthers);
+        if (batch) {
+          const applied = applyBatch(boardId, ops, userId, elevated);
+          if (!applied) {
+            resync();
+            return;
+          }
+          socket.to(boardId).emit('board-batch', applied);
+        } else {
+          const result = applyOperation(boardId, ops[0], userId, false, elevated);
+          if (!result.ok) {
+            resync();
+            return;
+          }
+          if (result.operation) socket.to(boardId).emit('board-operation', result.operation);
+        }
+      } catch {
+        if (socket.boardId !== boardId) return;
+        socket.leave(boardId);
+        socket.boardId = undefined;
+        socket.emit('board-access-denied', { boardId });
+      }
+    };
+    let edits = Promise.resolve();
     socket.on('board-operation', (op: Operation) => {
-      if (!socket.boardId || !socket.userId) return;
-      const result = applyOperation(socket.boardId, op, socket.userId);
-      if(!result.ok){resync();return;}
-      if(result.operation)socket.to(socket.boardId).emit('board-operation',result.operation);
+      edits = edits.then(() => edit([op], false));
     });
-    socket.on('board-batch',ops=>{
-      if(!socket.boardId||!socket.userId)return;
-      const applied=applyBatch(socket.boardId,ops,socket.userId);
-      if(!applied){resync();return;}
-      socket.to(socket.boardId).emit('board-batch',applied);
+    socket.on('board-batch', (ops) => {
+      if (Array.isArray(ops)) edits = edits.then(() => edit(ops, true));
+    });
+    socket.on('roll-widget', (id: unknown) => {
+      if (typeof id !== 'string' || id.length > 128) return;
+      edits = edits.then(async () => {
+        const boardId = socket.boardId,
+          userId = socket.userId;
+        if (!boardId || !userId) return;
+        try {
+          const access = await checkBoardAccess(boardId, userId, socket.inviteToken);
+          if (!allows(access.role, 'editor')) return;
+          const el = (await getBoardElements(boardId)).find((item) => item.id === id);
+          const data = el?.widget;
+          if (
+            !el ||
+            el.locked ||
+            !data ||
+            (data.kind !== 'dice' && data.kind !== 'wheel') ||
+            (!access.isOwner && el.createdBy !== userId) ||
+            socket.boardId !== boardId ||
+            !socket.rooms.has(boardId)
+          )
+            return;
+          const now = Date.now();
+          if (now - data.rolledAt < 950) return;
+          const result =
+            data.kind === 'dice' ? randomInt(1, data.sides + 1) : randomInt(data.choices.length);
+          const update = applyOperation(
+            boardId,
+            { type: 'update', element: { ...el, widget: { ...data, result, rolledAt: now } } },
+            userId
+          );
+          if (update.ok && update.operation) {
+            socket.to(boardId).emit('board-operation', update.operation);
+            socket.emit('widget-rolled', { before: el, operation: update.operation });
+          }
+        } catch {
+          resync();
+        }
+      });
+    });
+    socket.on('board-reaction', (data) => {
+      if (
+        !socket.boardId ||
+        !socket.userId ||
+        !socket.rooms.has(socket.boardId) ||
+        Date.now() - (socket.lastReaction ?? 0) < 400
+      )
+        return;
+      const parsed = reactionSchema.safeParse(data);
+      if (!parsed.success) return;
+      socket.lastReaction = Date.now();
+      io.in(socket.boardId).emit('board-reaction', { ...parsed.data, userName: socket.userName });
     });
 
     // Принудительное сохранение перед закрытием вкладки
@@ -142,7 +293,7 @@ export function setupHandlers(io: Server): void {
     });
 
     socket.on('cursor-move', (data: CursorMoveData) => {
-      if (!socket.boardId) return;
+      if (!socket.boardId || !socket.rooms.has(socket.boardId)) return;
       if (typeof data?.x !== 'number' || typeof data?.y !== 'number') return;
 
       socket.to(socket.boardId).emit('cursor-move', {

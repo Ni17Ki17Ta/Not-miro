@@ -1,3 +1,4 @@
+import { embedFilePreviews } from '../boardTools/Files';
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Scan } from 'lucide-react';
 import { useBoardStore } from '../store/board';
@@ -18,18 +19,24 @@ import type { Rect } from './settings';
 
 export function ExportDialog({
   onClose,
+  boardId,
+  invite,
   title,
   selectArea,
   area,
   page = 0,
   selectionOnly = false,
+  format: initialFormat = 'png',
 }: {
   onClose: () => void;
+  boardId: string;
+  invite?: string;
   title: string;
   selectArea: () => void;
   area?: Rect;
   page?: number;
   selectionOnly?: boolean;
+  format?: Format;
 }) {
   const map = useBoardStore((s) => s.elements),
     settings = useBoardStore((s) => s.settings);
@@ -42,7 +49,7 @@ export function ExportDialog({
     [preview, setPreview] = useState(false),
     [previewUrl, setPreviewUrl] = useState('');
   const [options, setOptions] = useState<ExportOptions>({
-    format: 'png',
+    format: initialFormat,
     scope: area ? 'area' : selectionOnly ? 'selected' : 'board',
     page,
     scale: 2,
@@ -87,12 +94,19 @@ export function ExportDialog({
   }, [input, options]);
   useEffect(() => {
     if (!preview || options.format === 'json') return;
+    const controller = new AbortController();
     let active = true,
       href = '';
     const timer = setTimeout(async () => {
       try {
         const { rect, elements } = makePlan(input, options);
-        const canvas = await renderPage(elements, rect, settings, options, true);
+        const canvas = await renderPage(
+          await embedFilePreviews(elements, boardId, invite, controller.signal),
+          rect,
+          settings,
+          options,
+          true
+        );
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
         if (active && blob) {
           href = URL.createObjectURL(blob);
@@ -104,11 +118,12 @@ export function ExportDialog({
     }, 160);
     return () => {
       active = false;
+      controller.abort();
       clearTimeout(timer);
       if (href) URL.revokeObjectURL(href);
       setPreviewUrl('');
     };
-  }, [input, options, preview, settings]);
+  }, [boardId, invite, input, options, preview, settings]);
   const format = options.format,
     isPrint = format === 'docx' || format === 'pdf',
     isRaster = ['png', 'jpeg', 'webp'].includes(format);
@@ -117,7 +132,16 @@ export function ExportDialog({
     setError('');
     setProgress(0);
     try {
-      const blob = await exportBoard(input, options, setProgress);
+      const chosen = new Set(makePlan(input, options).elements.map((el) => el.id));
+      const elements =
+        options.format === 'json'
+          ? input.elements.filter((el) => el.widget?.kind !== 'file')
+          : await embedFilePreviews(
+              input.elements.filter((el) => chosen.has(el.id)),
+              boardId,
+              invite
+            );
+      const blob = await exportBoard({ ...input, elements }, options, setProgress);
       downloadBlob(blob, name, format);
       setProgress(1);
     } catch (error) {
@@ -203,10 +227,12 @@ export function ExportDialog({
               <label className="ws-field">
                 Масштаб изображения
                 <select
-                  value={[1,2,3,4].includes(options.scale) ? options.scale : 'custom'}
+                  value={[1, 2, 3, 4].includes(options.scale) ? options.scale : 'custom'}
                   onChange={(e) => control('scale', Number(e.target.value))}
                 >
-                  <option value="custom" disabled>Своё разрешение</option>
+                  <option value="custom" disabled>
+                    Своё разрешение
+                  </option>
                   {[1, 2, 3, 4].map((v) => (
                     <option key={v} value={v}>
                       {v}×
@@ -300,15 +326,22 @@ export function ExportDialog({
                 )}
               </>
             )}
-             {isRaster && dimensions && (
+            {isRaster && dimensions && (
               <>
-                <Numeric label="Ширина файла, px" min={1} max={8192} value={dimensions.width}
-                  onChange={width => {
+                <Numeric
+                  label="Ширина файла, px"
+                  min={1}
+                  max={8192}
+                  value={dimensions.width}
+                  onChange={(width) => {
                     if (width === dimensions.width) return;
                     const { rect } = makePlan(input, options);
                     control('scale', width / rect.width);
-                  }}/>
-                <output>Размер файла: {dimensions.width} × {dimensions.height} px</output>
+                  }}
+                />
+                <output>
+                  Размер файла: {dimensions.width} × {dimensions.height} px
+                </output>
               </>
             )}
             {isPrint && dimensions && <output>Листов: {dimensions.pages}</output>}

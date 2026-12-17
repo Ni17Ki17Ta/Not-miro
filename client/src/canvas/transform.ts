@@ -1,3 +1,4 @@
+import { connectorPoints } from '../boardTools/model';
 import type { BoardElement as El } from '../types';
 import { bounds, aspect } from '../drawing';
 import { dragBounds, type Point } from '../utils/drawing';
@@ -17,6 +18,10 @@ export function polar(center: Point, r: number, a: number) {
 export function handles(items: El[], scale: number): Record<string, Point> {
   if (items.length !== 1 || items[0].locked) return {};
   const e = items[0];
+  if (e.widget?.kind === 'connector') {
+    const [start, end] = connectorPoints(e, state().elements);
+    return { start, end };
+  }
   if (e.type === 'compass') {
     const a = e.startAngle ?? 0,
       b = a + (e.sweepAngle ?? 360),
@@ -31,11 +36,30 @@ export function handles(items: El[], scale: number): Record<string, Point> {
   }
   const b = bounds(e);
   return {
-    resize: { x: b.x + b.width, y: b.y + b.height },
-    rotate: { x: b.x + b.width / 2, y: b.y - 26 / scale },
+    'resize-tl': { x: b.x, y: b.y },
+    'resize-tr': { x: b.x + b.width, y: b.y },
+    'resize-bl': { x: b.x, y: b.y + b.height },
+    'resize-br': { x: b.x + b.width, y: b.y + b.height },
+    ...(e.widget?.kind === 'frame'
+      ? {}
+      : { rotate: { x: b.x + b.width / 2, y: b.y - 26 / scale } }),
   };
 }
 export function transform(e: El, handle: string, p: Point, from: Point, shift: boolean): El {
+  if (e.widget?.kind === 'connector') {
+    const [a, b] = connectorPoints(e, state().elements);
+    const start = handle === 'start' ? p : a,
+      end = handle === 'end' ? p : b;
+    return {
+      ...e,
+      x: start.x,
+      y: start.y,
+      width: Math.max(1, Math.abs(end.x - start.x)),
+      height: Math.max(1, Math.abs(end.y - start.y)),
+      points: [0, 0, end.x - start.x, end.y - start.y],
+      widget: { ...e.widget, [handle]: undefined },
+    };
+  }
   if (e.type === 'compass') {
     const a = angle(e, p, shift),
       start = e.startAngle ?? 0;
@@ -57,13 +81,17 @@ export function transform(e: El, handle: string, p: Point, from: Point, shift: b
     };
   }
   const b = bounds(e);
-  let sx = Math.max(0.02, 1 + (p.x - from.x) / Math.max(b.width, 5)),
-    sy = Math.max(0.02, 1 + (p.y - from.y) / Math.max(b.height, 5));
+  const left = handle.endsWith('l'),
+    top = handle.includes('-t');
+  let sx = Math.max(0.02, 1 + ((left ? -1 : 1) * (p.x - from.x)) / Math.max(b.width, 5)),
+    sy = Math.max(0.02, 1 + ((top ? -1 : 1) * (p.y - from.y)) / Math.max(b.height, 5));
   if (shift || e.rotation || e.type === 'region' || (e.shape && aspect(e.shape, e.sides)))
     sx = sy = Math.abs(sx - 1) > Math.abs(sy - 1) ? sx : sy;
   const scalePoints = (pts: number[]) => pts.map((v, i) => v * (i % 2 ? sy : sx));
   const result = {
     ...e,
+    x: e.x + (left ? b.width * (1 - sx) : 0),
+    y: e.y + (top ? b.height * (1 - sy) : 0),
     masks: e.masks?.map((m) => ({
       points: scalePoints(m.points),
       radius: m.radius * Math.sqrt(sx * sy),

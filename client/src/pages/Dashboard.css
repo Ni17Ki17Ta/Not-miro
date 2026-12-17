@@ -58,3 +58,5 @@
   .create-board-form svg { display: none; }
   .card-actions { padding-inline: 8px; }
 }
+
+.card-cover.card-cover-frame { width: 124px; height: 76px; overflow: hidden; }

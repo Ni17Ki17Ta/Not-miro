@@ -3,11 +3,30 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { generateRefreshToken } from '../services/tokens.js';
+import { prisma } from '../prisma.js';
+import { generateAccessToken, generateRefreshToken } from '../services/tokens.js';
 
-vi.mock('../config.js', () => ({ config: { JWT_SECRET: 'test-access-secret-that-is-not-a-real-key',
-  REFRESH_SECRET: 'test-refresh-secret-that-is-not-a-real-key', NODE_ENV: 'production' } }));
-vi.mock('../prisma.js', () => ({ prisma: { user: { findUnique: vi.fn(async () => ({ id: 'user', name: 'Test', email: 'test@example.com', sessionVersion: 0, blockedAt: null })) } } }));
+vi.mock('../config.js', () => ({
+  config: {
+    JWT_SECRET: 'test-access-secret-that-is-not-a-real-key',
+    REFRESH_SECRET: 'test-refresh-secret-that-is-not-a-real-key',
+    NODE_ENV: 'production',
+  },
+}));
+vi.mock('../prisma.js', () => ({
+  prisma: {
+    user: {
+      findUnique: vi.fn(async () => ({
+        id: 'user',
+        name: 'Test',
+        email: 'test@example.com',
+        sessionVersion: 0,
+        blockedAt: null,
+      })),
+      update: vi.fn(async () => ({})),
+    },
+  },
+}));
 
 let server: Server;
 let base: string;
@@ -29,7 +48,8 @@ afterAll(async () => {
 describe('refresh cookie contract', () => {
   it('restores the user and rotates a persistent HttpOnly Secure SameSite cookie', async () => {
     const response = await fetch(`${base}/api/auth/refresh`, {
-      method: 'POST', headers: { Cookie: `refreshToken=${generateRefreshToken('user')}` },
+      method: 'POST',
+      headers: { Cookie: `refreshToken=${generateRefreshToken('user')}` },
     });
     expect(response.status).toBe(200);
     const data = await response.json();
@@ -47,8 +67,28 @@ describe('refresh cookie contract', () => {
     expect((await fetch(`${base}/api/auth/refresh`, { method: 'POST' })).status).toBe(401);
   });
   it('rejects a forged refresh cookie and clears it', async () => {
-    const response = await fetch(`${base}/api/auth/refresh`, { method: 'POST', headers: { Cookie: 'refreshToken=forged' } });
+    const response = await fetch(`${base}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { Cookie: 'refreshToken=forged' },
+    });
     expect(response.status).toBe(401);
     expect(response.headers.get('set-cookie')).toContain('Expires=Thu, 01 Jan 1970');
+  });
+});
+
+it('renames the authenticated account by its permanent ID', async () => {
+  const response = await fetch(base + '/api/auth/me', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + generateAccessToken('user', 'Test'),
+    },
+    body: JSON.stringify({ name: '  Updated  ', id: 'somebody-else' }),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ name: 'Updated' });
+  expect(prisma.user.update).toHaveBeenCalledWith({
+    where: { id: 'user' },
+    data: { name: 'Updated' },
   });
 });

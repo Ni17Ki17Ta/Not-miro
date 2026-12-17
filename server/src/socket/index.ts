@@ -42,18 +42,19 @@ export function setupSocket(io: SocketServer): void {
     void socket.join(`user:${socket.data.userId}`);
     // Re-check revocation on every event, not just on the initial handshake.
     // Preserve packet order even when the revocation check takes longer for one edit.
-    let pending=Promise.resolve();
+    let pending = Promise.resolve();
     socket.use((_packet, next) => {
-      pending=pending.then(async()=>{
-      if(!socket.connected)return;
-      try {
-        await activeAccount(socket.data.userId, socket.data.sessionVersion);
-        next();
-      } catch {
-        socket.emit('account-disabled');
-        next(new Error('SESSION_REVOKED'));
-        socket.disconnect(true);
-      }
+      pending = pending.then(async () => {
+        if (!socket.connected) return;
+        try {
+          const user = await activeAccount(socket.data.userId, socket.data.sessionVersion);
+          (socket as unknown as { userName?: string }).userName = user.name;
+          next();
+        } catch {
+          socket.emit('account-disabled');
+          next(new Error('SESSION_REVOKED'));
+          socket.disconnect(true);
+        }
       });
     });
   });

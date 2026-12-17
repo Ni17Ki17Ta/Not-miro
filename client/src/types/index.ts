@@ -1,3 +1,4 @@
+import type { Widget } from '../../../server/src/socket/widgetSchema';
 import type { WorkspaceSettings } from '../workspace/settings';
 export interface User {
   isAdmin?: boolean;
@@ -18,6 +19,8 @@ export interface Board {
 }
 
 export interface BoardListItem {
+  isOwner?: boolean;
+  coverFrameId?: string;
   id: string;
   title: string;
   inviteToken: string;
@@ -28,7 +31,12 @@ export interface BoardListItem {
 // Расширяем набор фигур
 export type Brush = 'pen' | 'pencil' | 'felt' | 'marker' | 'brush' | 'calligraphy';
 export type ElementType =
-  | 'shape' | 'compass' | 'region' | 'arrow' | 'sticky'
+  | 'widget'
+  | 'shape'
+  | 'compass'
+  | 'region'
+  | 'arrow'
+  | 'sticky'
   | 'pen'
   | 'rect'
   | 'ellipse'
@@ -41,7 +49,10 @@ export type ElementType =
   | 'image';
 
 export type Tool =
-  | 'shape' | 'compass' | 'bucket'
+  | 'frame'
+  | 'shape'
+  | 'compass'
+  | 'bucket'
   | 'select'
   | 'hand'
   | 'pen'
@@ -60,6 +71,8 @@ export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'wavy';
 export type BoardBackground = 'light-grid' | 'dark-grid' | 'dots' | 'lines' | 'plain';
 
 export interface BoardElement {
+  widget?: Widget;
+  frameId?: string;
   id: string;
   type: ElementType;
   x: number;
@@ -84,7 +97,7 @@ export interface BoardElement {
   showCenter?: boolean;
   showRadii?: boolean;
   regionPath?: string;
-  masks?: {points:number[];radius:number}[];
+  masks?: { points: number[]; radius: number }[];
   width?: number;
   height?: number;
   radius?: number;
@@ -96,7 +109,7 @@ export interface BoardElement {
   strokeWidth: number;
   lineStyle?: LineStyle;
   imageUrl?: string;
-  zIndex: number;   // 1 — на самом верху, 10 — в самом низу
+  zIndex: number; // 1 — на самом верху, 10 — в самом низу
   createdBy: string;
   version: number;
   updatedAt: number;
@@ -110,15 +123,15 @@ export type Operation =
   | { type: 'clear'; byUserId: string };
 
 export type HistoryEntry =
-  | {type:'settings'; before:WorkspaceSettings; after:WorkspaceSettings}
-  | {type:'batch'; entries:HistoryEntry[]}
+  | { type: 'settings'; before: WorkspaceSettings; after: WorkspaceSettings }
+  | { type: 'batch'; entries: HistoryEntry[] }
   | {
-  type: 'add' | 'update' | 'remove';
-  element: BoardElement;
-  elements?: BoardElement[];
-  previous?: BoardElement;
-  changes?: { before: BoardElement; after: BoardElement }[];
-}
+      type: 'add' | 'update' | 'remove';
+      element: BoardElement;
+      elements?: BoardElement[];
+      previous?: BoardElement;
+      changes?: { before: BoardElement; after: BoardElement }[];
+    };
 
 export interface Participant {
   socketId: string;

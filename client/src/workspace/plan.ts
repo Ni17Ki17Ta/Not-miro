@@ -1,3 +1,4 @@
+import { connectorPoints, contents, shown } from '../boardTools/model';
 import type { BoardElement } from '../types';
 import { bounds } from '../drawing/bounds';
 import { pageRect, papers, type Rect, type WorkspaceSettings } from './settings';
@@ -92,8 +93,12 @@ export function makePlan(input: ExportInput, options: ExportOptions) {
   const { scope, page } = options;
   const document = options.format === 'pdf' || options.format === 'docx';
   const selection = new Set(selectedIds);
-  const elements =
-    scope === 'selected' ? input.elements.filter((e) => selection.has(e.id)) : input.elements;
+  const map = new Map(input.elements.map((el) => [el.id, el]));
+  const elements = (scope === 'selected' ? contents(map, [...selection]) : shown(map)).map((el) => {
+    if (el.widget?.kind !== 'connector' || options.format === 'json') return el;
+    const [a, b] = connectorPoints(el, map);
+    return { ...el, x: a.x, y: a.y, points: [0, 0, b.x - a.x, b.y - a.y] };
+  });
   if (scope === 'area' && !area) throw new Error('Выберите область на доске');
   const first = pageRect(settings, 0),
     last = pageRect(settings, settings.pages - 1);
@@ -139,7 +144,11 @@ export function makePlan(input: ExportInput, options: ExportOptions) {
     rect,
     elements: elements
       .filter((e) => intersects(rect, bounds(e)))
-      .sort((a, b) => (b.zIndex ?? 5) - (a.zIndex ?? 5)),
+      .sort(
+        (a, b) =>
+          Number(b.widget?.kind === 'frame') - Number(a.widget?.kind === 'frame') ||
+          (b.zIndex ?? 5) - (a.zIndex ?? 5)
+      ),
   };
 }
 

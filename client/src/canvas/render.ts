@@ -1,3 +1,5 @@
+import { paintConnector, paintMindEdges, paintWidget } from '../boardTools/paint';
+import { shown, connectorPoints } from '../boardTools/model';
 import type { BoardElement as El } from '../types';
 import { bounds, localPoint, paths, type PaintPath } from '../drawing';
 import type { Point } from '../utils/drawing';
@@ -29,6 +31,8 @@ function paint(c: CanvasRenderingContext2D, e: El, refresh: () => void) {
       images.set(e.imageUrl, img);
     }
     if (img.complete && img.naturalWidth) c.drawImage(img, 0, 0, e.width!, e.height!);
+  } else if (e.widget) {
+    paintWidget(c, e);
   } else if (e.type === 'text' || e.type === 'sticky') {
     if (e.type === 'sticky') {
       c.fillStyle = e.fill || '#fff3bd';
@@ -95,7 +99,16 @@ export function drawObjects(
   c.save();
   c.translate(v.x, v.y);
   c.scale(v.scale, v.scale);
+  const map = new Map(items.map((item) => [item.id, item]));
+  const frames = items.filter((item) => item.widget?.kind === 'frame');
+  for (const frame of frames) if (overlaps(bounds(frame), windowBox)) paint(c, frame, refresh);
+  paintMindEdges(c, items, map);
   for (const el of items) {
+    if (el.widget?.kind === 'frame') continue;
+    if (el.widget?.kind === 'connector') {
+      paintConnector(c, el, map);
+      continue;
+    }
     const box = bounds(el);
     if (!overlaps(box, windowBox)) continue;
     if (!el.masks?.length) {
@@ -128,8 +141,34 @@ export function drawObjects(
 let tester: CanvasRenderingContext2D;
 export function pick(items: El[], p: Point, margin: number, fillOnly = false) {
   tester ??= document.createElement('canvas').getContext('2d')!;
+  const map = new Map(items.map((e) => [e.id, e]));
+  let frame: El | undefined;
   for (let i = items.length - 1; i >= 0; i--) {
     const el = items[i];
+    if (!fillOnly && el.widget?.kind === 'connector') {
+      const [a, b] = connectorPoints(el, map),
+        dx = b.x - a.x,
+        dy = b.y - a.y;
+      const t = Math.max(
+        0,
+        Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1))
+      );
+      if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin + el.strokeWidth / 2)
+        return el;
+      continue;
+    }
+    if (
+      !fillOnly &&
+      el.widget?.kind === 'frame' &&
+      p.x >= el.x - margin &&
+      p.x <= el.x + (el.width ?? 0) + margin &&
+      p.y >= el.y - 29 - margin &&
+      p.y <= el.y + (el.height ?? 0) + margin
+    ) {
+      frame ??= el;
+      continue;
+    }
+
     if (
       !overlaps(bounds(el), {
         x: p.x - margin,
@@ -151,6 +190,10 @@ export function pick(items: El[], p: Point, margin: number, fillOnly = false) {
       })
     )
       continue;
+    if (el.widget) {
+      if (!fillOnly) return el;
+      continue;
+    }
     if (['image', 'text', 'sticky'].includes(el.type)) {
       if (
         !fillOnly &&
@@ -181,9 +224,10 @@ export function pick(items: El[], p: Point, margin: number, fillOnly = false) {
       if (tester.isPointInStroke(d, x, y)) return el;
     }
   }
+  return frame;
 }
 export function order(elements: Map<string, El>) {
-  return [...elements.values()].sort((a, b) => (b.zIndex ?? 5) - (a.zIndex ?? 5));
+  return shown(elements).sort((a, b) => (b.zIndex ?? 5) - (a.zIndex ?? 5));
 }
 export const world = (p: Point, v: View) => ({
   x: (p.x - v.x) / v.scale,

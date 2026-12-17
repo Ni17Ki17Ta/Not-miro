@@ -1,3 +1,4 @@
+import { widgetSchema } from './widgetSchema.js';
 import { z } from 'zod';
 const coordinate = z.number().finite().min(-10_000_000).max(10_000_000);
 const unit = z.number().finite().min(0).max(1);
@@ -113,6 +114,8 @@ export const elementSchema = z
       .max(1200000)
       .regex(/^[MLHVZmlhvz0-9., +eE-]+$/)
       .optional(),
+    widget: widgetSchema.optional(),
+    frameId: z.string().max(128).optional(),
     id: z.string().min(1).max(128),
     type: z.enum([
       'pen',
@@ -129,6 +132,7 @@ export const elementSchema = z
       'polyline',
       'shape',
       'compass',
+      'widget',
       'region',
     ]),
     x: coordinate,
@@ -159,6 +163,18 @@ export const elementSchema = z
     updatedAt: z.number().finite(),
   })
   .refine((e) => {
+    if (e.type === 'widget')
+      return (
+        !!e.widget &&
+        !!e.width &&
+        e.width > 0 &&
+        !!e.height &&
+        e.height > 0 &&
+        (e.widget.kind !== 'connector' || e.points?.length === 4) &&
+        (e.widget.kind !== 'dice' || e.widget.result <= e.widget.sides) &&
+        (e.widget.kind !== 'wheel' || e.widget.result < e.widget.choices.length)
+      );
+    if (e.widget) return false;
     if (e.type === 'compass')
       return !!e.radius && e.radius > 0 && e.startAngle !== undefined && !!e.sweepAngle;
     if (e.type === 'shape') return !!e.shape && e.width !== undefined && e.height !== undefined;

@@ -3,9 +3,27 @@ import { operationSchema } from './operationSchema.js';
 import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
 
-export type ElementType = 'pen' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'sticky' | 'image' | 'triangle' | 'diamond' | 'star' | 'polyline' | 'shape' | 'region' | 'compass';
+export type ElementType =
+  | 'pen'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'text'
+  | 'sticky'
+  | 'image'
+  | 'triangle'
+  | 'diamond'
+  | 'star'
+  | 'polyline'
+  | 'shape'
+  | 'region'
+  | 'compass'
+  | 'widget';
 
 export interface BoardElement {
+  widget?: import('./widgetSchema.js').Widget;
+  frameId?: string;
   id: string;
   type: ElementType;
   x: number;
@@ -25,9 +43,9 @@ export interface BoardElement {
   updatedAt: number;
 }
 
-type Settings=ReturnType<typeof settingsSchema.parse>;
+type Settings = ReturnType<typeof settingsSchema.parse>;
 export type Operation =
-  | {type:'settings';settings:Settings}
+  | { type: 'settings'; settings: Settings }
   | { type: 'add'; element: BoardElement }
   | { type: 'update'; element: BoardElement }
   | { type: 'remove'; elementId: string; createdBy: string }
@@ -35,8 +53,8 @@ export type Operation =
 
 interface BoardEntry {
   elements: Map<string, BoardElement>;
-  settings?:Settings;
-  saving?:Promise<void>;
+  settings?: Settings;
+  saving?: Promise<void>;
   dirty: boolean;
   saveTimer: NodeJS.Timeout | null;
 }
@@ -45,16 +63,21 @@ const activeBoards = new Map<string, BoardEntry>();
 
 const SAVE_DEBOUNCE_MS = 500;
 
-const loading=new Map<string,Promise<BoardEntry>>();
+const loading = new Map<string, Promise<BoardEntry>>();
 async function loadElements(boardId: string): Promise<BoardEntry> {
   const board = await prisma.board.findUnique({
     where: { id: boardId },
-    select: { elements: true, settings:true },
+    select: { elements: true, settings: true },
   });
 
   const map = new Map<string, BoardElement>();
-  const settings=settingsSchema.safeParse(board?.settings);
-  const entry:BoardEntry={elements:map,dirty:false,saveTimer:null,settings:settings.success?settings.data:undefined};
+  const settings = settingsSchema.safeParse(board?.settings);
+  const entry: BoardEntry = {
+    elements: map,
+    dirty: false,
+    saveTimer: null,
+    settings: settings.success ? settings.data : undefined,
+  };
   if (!board) return entry;
 
   try {
@@ -76,12 +99,14 @@ async function loadElements(boardId: string): Promise<BoardEntry> {
 export async function getBoardElements(boardId: string): Promise<BoardElement[]> {
   let entry = activeBoards.get(boardId);
   if (!entry) {
-    const pending=loading.get(boardId)??loadElements(boardId);
-    loading.set(boardId,pending);
+    const pending = loading.get(boardId) ?? loadElements(boardId);
+    loading.set(boardId, pending);
     try {
-      entry=await pending;
-      if(loading.get(boardId)===pending)activeBoards.set(boardId,entry);
-    } finally {if(loading.get(boardId)===pending)loading.delete(boardId);}
+      entry = await pending;
+      if (loading.get(boardId) === pending) activeBoards.set(boardId, entry);
+    } finally {
+      if (loading.get(boardId) === pending) loading.delete(boardId);
+    }
   }
   return Array.from(entry.elements.values());
 }
@@ -91,32 +116,46 @@ function scheduleSave(boardId: string) {
   if (!entry) return;
   if (entry.saveTimer) return;
 
-  entry.saveTimer=setTimeout(()=>{entry.saveTimer=null;void saveNow(boardId);},SAVE_DEBOUNCE_MS);
+  entry.saveTimer = setTimeout(() => {
+    entry.saveTimer = null;
+    void saveNow(boardId);
+  }, SAVE_DEBOUNCE_MS);
 }
 
-export function getBoardSettings(boardId:string){return activeBoards.get(boardId)?.settings;}
+export function getBoardSettings(boardId: string) {
+  return activeBoards.get(boardId)?.settings;
+}
 
 // A write that finishes late must never replace a newer snapshot.
-export async function saveNow(boardId:string):Promise<void>{
-  const entry=activeBoards.get(boardId);
-  if(!entry)return;
-  if(entry.saveTimer){clearTimeout(entry.saveTimer);entry.saveTimer=null;}
-  if(entry.saving)return entry.saving;
-  entry.saving=(async()=>{
-    while(entry.dirty&&activeBoards.get(boardId)===entry){
-      entry.dirty=false;
-      try{
-        await prisma.board.update({where:{id:boardId},data:{
-          elements:JSON.stringify([...entry.elements.values()]),settings:entry.settings,
-        }});
-      } catch(err){
-        logger.error({err,boardId},'Failed to save board');
-        entry.dirty=true;
-        if(activeBoards.get(boardId)===entry)scheduleSave(boardId);
+export async function saveNow(boardId: string): Promise<void> {
+  const entry = activeBoards.get(boardId);
+  if (!entry) return;
+  if (entry.saveTimer) {
+    clearTimeout(entry.saveTimer);
+    entry.saveTimer = null;
+  }
+  if (entry.saving) return entry.saving;
+  entry.saving = (async () => {
+    while (entry.dirty && activeBoards.get(boardId) === entry) {
+      entry.dirty = false;
+      try {
+        await prisma.board.update({
+          where: { id: boardId },
+          data: {
+            elements: JSON.stringify([...entry.elements.values()]),
+            settings: entry.settings,
+          },
+        });
+      } catch (err) {
+        logger.error({ err, boardId }, 'Failed to save board');
+        entry.dirty = true;
+        if (activeBoards.get(boardId) === entry) scheduleSave(boardId);
         break;
       }
     }
-  })().finally(()=>{entry.saving=undefined;});
+  })().finally(() => {
+    entry.saving = undefined;
+  });
   return entry.saving;
 }
 
@@ -125,16 +164,18 @@ export function applyOperation(
   op: Operation,
   userId: string,
   deferred = false,
+  canRemoveOthers = false
 ): { ok: boolean; error?: string; operation?: Operation } {
-  if(op?.type==='settings'){
-    const entry=activeBoards.get(boardId);
-    if(!entry||!checkIsOwner(boardId,userId))return {ok:false,error:'Только владелец может изменить оформление доски'};
-    const parsed=settingsSchema.safeParse(op.settings);
-    if(!parsed.success)return {ok:false,error:'Некорректные настройки доски'};
-    entry.settings=parsed.data;
-    entry.dirty=true;
-    if(!deferred)scheduleSave(boardId);
-    return {ok:true,operation:{type:'settings',settings:parsed.data}};
+  if (op?.type === 'settings') {
+    const entry = activeBoards.get(boardId);
+    if (!entry || !checkIsOwner(boardId, userId))
+      return { ok: false, error: 'Только владелец может изменить оформление доски' };
+    const parsed = settingsSchema.safeParse(op.settings);
+    if (!parsed.success) return { ok: false, error: 'Некорректные настройки доски' };
+    entry.settings = parsed.data;
+    entry.dirty = true;
+    if (!deferred) scheduleSave(boardId);
+    return { ok: true, operation: { type: 'settings', settings: parsed.data } };
   }
   const parsed = operationSchema.safeParse(op);
   if (!parsed.success) return { ok: false, error: 'Invalid operation' };
@@ -176,7 +217,7 @@ export function applyOperation(
     case 'remove': {
       const existing = entry.elements.get(op.elementId);
       if (!existing) return { ok: true };
-      if (!isOwner && existing.createdBy !== userId) {
+      if (!isOwner && !canRemoveOthers && existing.createdBy !== userId) {
         return { ok: false, error: 'Cannot delete other users elements' };
       }
       entry.elements.delete(op.elementId);
@@ -196,28 +237,40 @@ export function applyOperation(
 
   // ВАЖНО: для картинок сохраняем сразу, без debounce.
   // Иначе при быстром закрытии вкладки картинка теряется.
-  if(deferred){ /* The batch schedules a save after validation. */ }
-  else if (op.type === 'add' && op.element.type === 'image') {
+  if (deferred) {
+    /* The batch schedules a save after validation. */
+  } else if (op.type === 'add' && op.element.type === 'image') {
     void saveNow(boardId);
   } else {
     scheduleSave(boardId);
   }
 
-  const operation: Operation = op.type === 'add' || op.type === 'update'
-    ? { type: op.type, element: entry.elements.get(op.element.id)! } : op;
+  const operation: Operation =
+    op.type === 'add' || op.type === 'update'
+      ? { type: op.type, element: entry.elements.get(op.element.id)! }
+      : op;
   return { ok: true, operation };
 }
 
-export function applyBatch(boardId:string, operations:unknown, userId:string):Operation[]|null {
-  const entry=activeBoards.get(boardId);
-  if(!entry||!Array.isArray(operations)||!operations.length||operations.length>300)return null;
-  const before={elements:entry.elements,settings:entry.settings,dirty:entry.dirty};
-  entry.elements=new Map(entry.elements);
-  const applied:Operation[]=[];
-  for(const candidate of operations){
-    const result=applyOperation(boardId,candidate,userId,true);
-    if(!result.ok){Object.assign(entry,before);return null;}
-    if(result.operation)applied.push(result.operation);
+export function applyBatch(
+  boardId: string,
+  operations: unknown,
+  userId: string,
+  canRemoveOthers = false
+): Operation[] | null {
+  const entry = activeBoards.get(boardId);
+  if (!entry || !Array.isArray(operations) || !operations.length || operations.length > 300)
+    return null;
+  const before = { elements: entry.elements, settings: entry.settings, dirty: entry.dirty };
+  entry.elements = new Map(entry.elements);
+  const applied: Operation[] = [];
+  for (const candidate of operations) {
+    const result = applyOperation(boardId, candidate, userId, true, canRemoveOthers);
+    if (!result.ok) {
+      Object.assign(entry, before);
+      return null;
+    }
+    if (result.operation) applied.push(result.operation);
   }
   scheduleSave(boardId);
   return applied;
