@@ -41,7 +41,7 @@ export function downloadBlob(blob: Blob, title: string, extension: string) {
   const href = URL.createObjectURL(blob);
   const link = document.createElement('a');
   const name = title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || 'Доска';
-  link.download = name + '.' + extension;
+  link.download = extension ? name + '.' + extension : name;
   link.href = href; document.body.append(link); link.click(); link.remove();
   // Allow the browser to start reading the URL before releasing it.
   setTimeout(() => URL.revokeObjectURL(href), 60_000);

@@ -130,6 +130,8 @@ export const widgetSchema = z.discriminatedUnion('kind', [
     total: z.number().int().min(0).max(128),
     bookmark: z.boolean(),
     extracted: z.boolean().optional(),
+    previewRevision: z.literal(1).optional(),
+    previewError: z.string().max(200).optional(),
   }),
 ]);
 export type Widget = z.infer<typeof widgetSchema>;

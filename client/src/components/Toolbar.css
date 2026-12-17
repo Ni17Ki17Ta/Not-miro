@@ -86,8 +86,8 @@
 }
 .tool-popup {
   position: absolute;
-  left: 66px;
-  top: 65px;
+  left: var(--anchor-left, 66px);
+  top: var(--anchor-top, 65px);
   width: min(334px, calc(100vw - 80px));
   max-height: calc(100dvh - 95px);
   display: flex;
@@ -98,11 +98,9 @@
 @keyframes dock-in {
   from {
     opacity: 0;
-    transform: translateY(5px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 .tool-popup > header {

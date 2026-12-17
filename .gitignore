@@ -10,3 +10,6 @@ coverage/
 .DS_Store
 .vscode/
 .idea/
+
+# Native Word preview runtime installed by the server build
+/server/.office-runtime/

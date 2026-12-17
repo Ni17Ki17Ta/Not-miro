@@ -76,15 +76,28 @@ export async function getBoardById(boardId: string, userId: string) {
   const access = await checkBoardAccess(boardId, userId);
   return boardResponse(access.board, access.role, access.permissions);
 }
-export async function getBoardByInviteToken(token: string, userId?: string) {
+export async function getBoardByInviteToken(
+  token: string,
+  userId?: string,
+  { viewerOnly = false, record = true } = {}
+) {
   const board = await prisma.board.findUnique({ where: { inviteToken: token } });
   if (!board) throw new BoardError('INVITE_INVALID', 'Приглашение недействительно', 404);
+  if (viewerOnly && board.publicRole !== 'viewer')
+    throw new BoardError('FORBIDDEN', 'Публичный просмотр закрыт', 403);
   const role =
-    board.ownerId === userId
+    board.ownerId === userId && !viewerOnly
       ? 'owner'
       : inviteRole(board.publicRole, board.inviteExpiresAt >= new Date(), !!userId);
   if (!role) throw new BoardError('FORBIDDEN', 'Доступ по ссылке закрыт', 403);
-  return boardResponse(board, role, boardPermissions(board.permissions));
+  const response = boardResponse(board, role, boardPermissions(board.permissions));
+  if (record && userId && userId !== board.ownerId) {
+    await prisma.boardLinkVisit.createMany({
+      data: { boardId: board.id, token, userId },
+      skipDuplicates: true,
+    });
+  }
+  return response;
 }
 function boardResponse(
   board: {
@@ -168,6 +181,7 @@ export async function regenerateInviteToken(boardId: string, userId: string) {
     where: { id: boardId },
     data: {
       inviteToken: generateInviteToken(),
+      linkStatsSince: new Date(),
       inviteExpiresAt: inviteExpiresAt(),
     },
     select: {

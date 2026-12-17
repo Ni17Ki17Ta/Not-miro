@@ -44,11 +44,12 @@ const personalChecks = {
   guides: 'Направляющие', minimap: 'Мини-карта', hideToolbar: 'Свернуть инструменты',
 } as const;
 
-export function BoardSettings({ onClose, onSave, onPage, page = 0 }: {
+export function BoardSettings({ onClose, onSave, onPage, anchor, page = 0 }: {
   onClose: () => void;
   onSave: (settings: WorkspaceSettings) => void;
   onPage: (index: number) => void;
   page?: number;
+  anchor?:HTMLElement;
 }) {
   const settings = useBoardStore(s => s.settings);
   const personal = useBoardStore(s => s.personal);
@@ -71,7 +72,7 @@ export function BoardSettings({ onClose, onSave, onPage, page = 0 }: {
     if (shared.mode === 'document' && (page !== targetPage || settings !== shared)) onPage(targetPage);
     onClose();
   };
-  return <Dialog title="Настройки доски" onClose={onClose} footer={<>
+  return <Dialog title="Настройки доски" anchor={anchor} onClose={onClose} footer={<>
     <button className="btn-secondary" onClick={onClose}>Отмена</button>
     <button className="btn-primary" onClick={save}>Применить</button>
   </>}>

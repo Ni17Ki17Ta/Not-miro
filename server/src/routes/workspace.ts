@@ -27,8 +27,16 @@ async function assertOwner(req: Request) {
 }
 router.get(
   '/public/:token',
+  (req, res, next) => {
+    if (req.query.open === '1' && req.headers.authorization)
+      return void requireAuth(req, res, next);
+    next();
+  },
   run(async (req, res) => {
-    const board = await getBoardByInviteToken(req.params.token);
+    const board = await getBoardByInviteToken(req.params.token, req.userId, {
+      viewerOnly: true,
+      record: req.query.open === '1',
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       board: {
@@ -60,6 +68,16 @@ router.get(
       publicRole: board.publicRole ?? 'legacy',
       inviteToken: role === 'owner' ? board.inviteToken : undefined,
       members,
+      stats:
+        role === 'owner'
+          ? {
+              invited: members.length,
+              linkVisitors: await prisma.boardLinkVisit.count({
+                where: { boardId: board.id, token: board.inviteToken },
+              }),
+              linkSince: board.linkStatsSince,
+            }
+          : undefined,
     });
   })
 );
@@ -81,6 +99,7 @@ router.patch(
         // Rotate the public token when changing how a link grants access.
         ...(input.publicRole && {
           inviteToken: randomUUID(),
+          linkStatsSince: new Date(),
           inviteExpiresAt: new Date('2099-01-01'),
         }),
       },

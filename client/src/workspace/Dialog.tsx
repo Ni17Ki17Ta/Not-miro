@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import './workspace.css';
+import { useAnchoredPanel } from '../utils/overlayPosition';
 
 export function Dialog({
   title,
@@ -8,12 +9,16 @@ export function Dialog({
   footer,
   onClose,
   busy = false,
+  anchor,
+  className = '',
 }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
   busy?: boolean;
+  anchor?: HTMLElement;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -21,10 +26,14 @@ export function Dialog({
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  const target = useCallback(() => anchor?.getBoundingClientRect(), [anchor]);
+  useAnchoredPanel(ref, anchor ? target : undefined, 'side');
   return (
     <dialog
       ref={ref}
-      className="workspace-dialog"
+      className={['workspace-dialog', anchor ? 'anchored-settings' : '', className]
+        .filter(Boolean)
+        .join(' ')}
       aria-label={title}
       onKeyDown={(e) => e.stopPropagation()}
       onCancel={(event) => {

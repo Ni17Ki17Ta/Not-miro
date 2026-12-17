@@ -46,7 +46,7 @@ export default function Board() {
   const { id, token } = useParams();
   const [board, setBoard] = useState<BoardType | null>(null),
     [error, setError] = useState('');
-  const [settingsOpen, showSettings] = useState(false),
+  const [settingsOpen, showSettings] = useState<HTMLButtonElement|null>(null),
     [exportArgs, showExport] = useState<{
       selectionOnly?: boolean;
       area?: Rect;
@@ -100,7 +100,7 @@ export default function Board() {
     setBoard(null);
     setError('');
     setPage(0);
-    showSettings(false);
+    showSettings(null);
     showExport(null);
     setMenu(null);
     setAreaMode(false);
@@ -356,7 +356,7 @@ export default function Board() {
           onClear={clear}
           canUndo={canUndo}
           canRedo={canRedo}
-          onOpenSettings={() => showSettings(true)}
+          onOpenSettings={showSettings}
           onInsertImage={async (file) => startUpload(file)}
           onFile={startUpload}
           onWidget={widget}
@@ -374,6 +374,7 @@ export default function Board() {
       )}
       {selectedWidget?.widget?.kind === 'file' ? (
         <FileBar
+          key={selectedWidget.id}
           boardId={board.id}
           invite={token}
           user={userId}
@@ -674,8 +675,9 @@ export default function Board() {
       )}
       {settingsOpen && (
         <BoardSettings
+          anchor={settingsOpen}
           page={page}
-          onClose={() => showSettings(false)}
+          onClose={() => showSettings(null)}
           onSave={(settings) => {
             commit({ settings });
           }}

@@ -6,6 +6,7 @@ import type { BoardElement } from '../types';
 import { Whiteboard } from '../components/Whiteboard';
 import { Navigation, goToPage } from '../canvas/Navigation';
 import { fit } from '../canvas/render';
+import { useAuthStore } from '../store/auth';
 import { state } from '../canvas/edit';
 import { bounds } from '../drawing/bounds';
 import { defaultSettings, settingsSchema } from '../workspace/settings';
@@ -13,10 +14,19 @@ import './Board.css';
 
 export default function PublicBoard() {
   const { token } = useParams();
+  const account = useAuthStore((s) => s.user?.id);
   const [boardId, setBoardId] = useState('');
   const [title, setTitle] = useState(''),
     [page, setPage] = useState(0),
     [error, setError] = useState('');
+  useEffect(() => {
+    if (account && token)
+      void api
+        .get('/workspace/public/' + encodeURIComponent(token), {
+          params: { open: '1' },
+        })
+        .catch(() => {});
+  }, [token, account]);
   useEffect(() => {
     let active = true,
       first = true;

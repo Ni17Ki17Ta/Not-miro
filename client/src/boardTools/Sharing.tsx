@@ -30,6 +30,7 @@ type ShareData = {
   publicRole: 'none' | 'legacy' | MemberRole;
   inviteToken?: string;
   members: Member[];
+  stats?: { invited: number; linkVisitors: number; linkSince: string };
 };
 
 export async function copyText(value: string) {
@@ -90,7 +91,7 @@ export function Sharing({
       toast.success('Доступ предоставлен существующему аккаунту');
     });
   return (
-    <Dialog title="Доступ к доске" onClose={onClose}>
+    <Dialog title="Доступ к доске" className="share-dialog" onClose={onClose}>
       <nav className="ws-tabs">
         {['Поделиться', 'Настройки доступа', 'Встроить', 'Шаблон'].map((label) => (
           <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
@@ -133,7 +134,7 @@ export function Sharing({
                   </option>
                 ))}
               </select>
-              <button className="btn-primary" disabled={busy}>
+              <button className="btn-primary" disabled={busy || !query.trim()}>
                 Пригласить
               </button>
             </form>
@@ -141,48 +142,72 @@ export function Sharing({
           <p>Ваш доступ · {roleLabels[data.role]}</p>
           {owner && (
             <>
-              <h3>Участники</h3>
-              {data.members.map((member) => (
-                <div className="share-member" key={member.user.id}>
-                  <div className="profile-avatar" aria-hidden>
-                    {member.user.name.slice(0, 1).toUpperCase()}
-                  </div>
+              {data.stats && (
+                <dl className="share-stats">
                   <div>
-                    <strong>{member.user.name}</strong>
-                    <small>{member.user.email}</small>
+                    <dt>Приглашено</dt>
+                    <dd>{data.stats.invited}</dd>
+                    <small>Действующие персональные приглашения. Отозванные исключены.</small>
                   </div>
-                  <select
-                    aria-label={'Роль ' + member.user.name}
-                    disabled={busy}
-                    value={member.role}
-                    onChange={(e) =>
-                      void change(() =>
-                        api.put(
-                          url + '/members',
-                          { query: member.user.id, role: e.target.value },
-                          { params }
+                  {shared && (
+                    <div>
+                      <dt>Перешли по ссылке</dt>
+                      <dd>{data.stats.linkVisitors}</dd>
+                      <small>
+                        Уникальные аккаунты по текущей ссылке с{' '}
+                        {new Date(data.stats.linkSince).toLocaleDateString('ru-RU')}. Без анонимных
+                        визитов и открытий владельцем.
+                      </small>
+                    </div>
+                  )}
+                </dl>
+              )}
+              <section className="share-members" aria-label="Персональный доступ">
+                <h3>Участники</h3>
+                {data.members.map((member) => (
+                  <div className="share-member" key={member.user.id}>
+                    <div className="profile-avatar" aria-hidden>
+                      {member.user.name.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div>
+                      <strong>{member.user.name}</strong>
+                      <small>{member.user.email}</small>
+                    </div>
+                    <select
+                      aria-label={'Роль ' + member.user.name}
+                      disabled={busy}
+                      value={member.role}
+                      onChange={(e) =>
+                        void change(() =>
+                          api.put(
+                            url + '/members',
+                            { query: member.user.id, role: e.target.value },
+                            { params }
+                          )
                         )
-                      )
-                    }
-                  >
-                    {memberRoles.map((v) => (
-                      <option key={v} value={v}>
-                        {roleLabels[v]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="icon-btn"
-                    aria-label={'Отозвать доступ ' + member.user.name}
-                    disabled={busy}
-                    onClick={() =>
-                      void change(() => api.delete(url + '/members/' + member.user.id, { params }))
-                    }
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-              ))}
+                      }
+                    >
+                      {memberRoles.map((v) => (
+                        <option key={v} value={v}>
+                          {roleLabels[v]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="icon-btn"
+                      aria-label={'Отозвать доступ ' + member.user.name}
+                      disabled={busy}
+                      onClick={() =>
+                        void change(() =>
+                          api.delete(url + '/members/' + member.user.id, { params })
+                        )
+                      }
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                ))}
+              </section>
               <label className="ws-field">
                 Доступ по публичной ссылке
                 <select
@@ -208,7 +233,7 @@ export function Sharing({
                 </select>
               </label>
               {shared && (
-                <div className="widget-row">
+                <div className="share-link">
                   <input readOnly value={shared} aria-label="Ссылка на доску" />
                   <button className="btn-secondary" onClick={() => void copyText(shared)}>
                     <Copy size={16} />

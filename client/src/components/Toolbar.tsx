@@ -10,7 +10,7 @@ import {
 import type { FrameFormat } from '../boardTools/model';
 import { uploadKinds } from '../boardTools/Files';
 import { ReactionPicker, activityReaction } from '../boardTools/Activity';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -38,6 +38,8 @@ import { shapes } from '../drawing';
 import { brushes, BrushCatalog, EraserCatalog, ShapeCatalog, ShapeIcon } from './ToolCatalog';
 import { ToolOptions } from './ToolOptions';
 import './Toolbar.css';
+import { isEditableTarget } from '../utils/dom';
+import { useAnchoredPanel } from '../utils/overlayPosition';
 
 interface ToolbarProps {
   onUndo: () => void;
@@ -45,7 +47,7 @@ interface ToolbarProps {
   onClear: () => void;
   canUndo: boolean;
   canRedo: boolean;
-  onOpenSettings: () => void;
+  onOpenSettings: (anchor: HTMLButtonElement) => void;
   onInsertImage: (file: File) => Promise<void>;
   onExport: () => void;
   userId: string;
@@ -69,7 +71,7 @@ type Pane =
 type Item = {
   label: string;
   icon: ReactNode;
-  run: () => void;
+  run: (button: HTMLButtonElement) => void;
   active?: boolean;
   disabled?: boolean;
   pane?: Pane;
@@ -100,6 +102,10 @@ export function Toolbar({
   const [pane, setPane] = useState<Pane | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const popup = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>();
+  const anchor = useCallback(() => trigger.current?.getBoundingClientRect(), [pane]);
+  useAnchoredPanel(popup, pane && !hidden ? anchor : undefined, 'side');
   const layout = useToolsLayout(userId);
   const json = useRef<HTMLInputElement>(null);
   const close = () => setPane(null);
@@ -111,7 +117,7 @@ export function Toolbar({
       if (!root.current?.contains(e.target as Node)) setPane(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isEditableTarget(e.target)) {
         e.stopPropagation();
         setPane(null);
       }
@@ -215,7 +221,14 @@ export function Toolbar({
   const undo = action('Отменить', <Undo2 />, onUndo, !canUndo);
   const redo = action('Повторить', <Redo2 />, onRedo, !canRedo);
   const download = action('Скачать', <Download />, onExport);
-  const settings = action('Настройки доски', <Settings2 />, onOpenSettings);
+  const settings: Item = {
+    label: 'Настройки доски',
+    icon: <Settings2 />,
+    run: (button) => {
+      close();
+      onOpenSettings(button);
+    },
+  };
   const extra = isOwner
     ? [
         action('Импорт JSON', <Upload />, () => json.current?.click()),
@@ -244,7 +257,11 @@ export function Toolbar({
       aria-pressed={active}
       aria-expanded={target ? pane === target : undefined}
       disabled={disabled}
-      onClick={run}
+      onClick={(event) => {
+        if (target && event.currentTarget.closest('.desktop-dock'))
+          trigger.current = event.currentTarget;
+        run(event.currentTarget);
+      }}
     >
       {icon}
       <span className="dock-label">{label}</span>
@@ -313,6 +330,7 @@ export function Toolbar({
       {pane && (
         <section
           key={pane}
+          ref={popup}
           className={`tool-popup dock-surface pane-${pane}`}
           aria-label={titles[pane]}
         >

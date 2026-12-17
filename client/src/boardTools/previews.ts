@@ -1,9 +1,10 @@
+import { checkOfficeArchive } from '../../../server/src/services/ooxml';
 const PDF_MIME = 'application/pdf';
 type Page = { jpeg: string; width: number; height: number };
 const maxPages = 128;
-function canvas(w: number, h: number, max = 980) {
+function canvas(w: number, h: number, max = 980, upscale = false) {
   const c = document.createElement('canvas'),
-    s = Math.min(1, max / Math.max(w, h));
+    s = upscale ? max / Math.max(w, h) : Math.min(1, max / Math.max(w, h));
   c.width = Math.max(1, Math.round(w * s));
   c.height = Math.max(1, Math.round(h * s));
   const ctx = c.getContext('2d')!;
@@ -28,7 +29,10 @@ export function mimeFor(file: File) {
           : 'application/octet-stream')
   );
 }
-async function pdf(file: File, send: (page: Page, index: number, total: number) => Promise<void>) {
+export async function renderPdfPages(
+  file: Blob,
+  send: (page: Page, index: number, total: number) => Promise<void>
+) {
   const [pdfjs, worker] = await Promise.all([
     import('pdfjs-dist'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
@@ -44,7 +48,14 @@ async function pdf(file: File, send: (page: Page, index: number, total: number) 
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i),
         view = page.getViewport({ scale: 1 });
-      const { c, page: toPage } = canvas(view.width, view.height);
+      if (
+        !Number.isFinite(view.width) ||
+        !Number.isFinite(view.height) ||
+        view.width < 1 ||
+        view.height < 1
+      )
+        throw new Error('В PDF указан некорректный размер страницы');
+      const { c, page: toPage } = canvas(view.width, view.height, 1440, true);
       const viewport = page.getViewport({ scale: c.width / view.width });
       const ctx = c.getContext('2d')!;
       ctx.resetTransform();
@@ -53,6 +64,12 @@ async function pdf(file: File, send: (page: Page, index: number, total: number) 
       page.cleanup();
       c.width = c.height = 1;
     }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'InvalidPDFException')
+      throw new Error('PDF повреждён или имеет неверный формат');
+    if (error instanceof Error && error.name === 'PasswordException')
+      throw new Error('Для этого PDF требуется пароль');
+    throw error;
   } finally {
     await task.destroy();
   }
@@ -77,37 +94,12 @@ function wrap(ctx: CanvasRenderingContext2D, value: string, width: number) {
   return result;
 }
 async function office(
-  file: File,
+  file: Blob,
   send: (page: Page, index: number, total: number) => Promise<void>
 ) {
   const { default: JSZip } = await import('jszip');
-  // Validate central-directory size before inflating documents in the browser.
-  const buffer = await file.arrayBuffer(),
-    bytes = new DataView(buffer);
-  if (bytes.byteLength < 22) throw new Error('Файл Office повреждён');
-  let eocd = bytes.byteLength - 22;
-  while (
-    eocd >= Math.max(0, bytes.byteLength - 65557) &&
-    bytes.getUint32(eocd, true) !== 0x06054b50
-  )
-    eocd--;
-  if (eocd < 0 || bytes.getUint32(eocd, true) !== 0x06054b50)
-    throw new Error('Не удалось открыть файл Office');
-  const count = bytes.getUint16(eocd + 10, true);
-  let offset = bytes.getUint32(eocd + 16, true),
-    size = 0;
-  if (count > 2000) throw new Error('Слишком много частей документа');
-  for (let i = 0; i < count; i++) {
-    if (offset + 46 > bytes.byteLength || bytes.getUint32(offset, true) !== 0x02014b50)
-      throw new Error('Некорректная структура файла');
-    size += bytes.getUint32(offset + 24, true);
-    if (size > 64 * 1024 * 1024) throw new Error('Распакованный документ слишком велик');
-    offset +=
-      46 +
-      bytes.getUint16(offset + 28, true) +
-      bytes.getUint16(offset + 30, true) +
-      bytes.getUint16(offset + 32, true);
-  }
+  const buffer = await file.arrayBuffer();
+  checkOfficeArchive(buffer);
   const zip = await JSZip.loadAsync(buffer);
   const read = async (name: string) => zip.file(name)?.async('string');
   async function imagesFor(part: string) {
@@ -140,70 +132,6 @@ async function office(
         return undefined;
       }
     };
-  }
-  if (/\.docx$/i.test(file.name)) {
-    const content = await read('word/document.xml');
-    if (!content) throw new Error('В файле отсутствует документ Word');
-    const doc = parse(content),
-      dimensions = nodes(doc, 'pgSz').at(-1);
-    const w = Number(dimensions?.getAttribute('w:w') || 11906) / 20,
-      h = Number(dimensions?.getAttribute('w:h') || 16838) / 20;
-    if (w < 120 || h < 120 || w > 3000 || h > 3000)
-      throw new Error('Неподдерживаемый размер бумаги');
-    const image = await imagesFor('word/document.xml');
-    let page = canvas(w, h),
-      y = 45;
-    const pages: Page[] = [];
-    const advance = () => {
-      if (pages.length >= maxPages - 1) throw new Error('В документе больше 128 страниц');
-      pages.push(page.page());
-      page.c.width = 1;
-      page = canvas(w, h);
-      y = 45;
-    };
-    for (const paragraph of nodes(doc, 'p')) {
-      const isHeading = nodes(paragraph, 'pStyle').some((e) =>
-        /heading|заголовок/i.test(e.getAttribute('w:val') || '')
-      );
-      const fontSize = isHeading ? 19 : 12,
-        step = fontSize * 1.35;
-      if (nodes(paragraph, 'pageBreakBefore').length && y > 45) advance();
-      const parts = [''];
-      for (const node of [...paragraph.querySelectorAll('*')]) {
-        if (node.localName === 'br' && node.getAttribute('w:type') === 'page') parts.push('');
-        else if (node.localName === 't' && node.textContent)
-          parts[parts.length - 1] += node.textContent;
-      }
-      for (const [index, value] of parts.entries()) {
-        if (index > 0) advance();
-        if (!value) continue;
-        page.ctx.font = (isHeading ? '700 ' : '') + fontSize + 'px Arial';
-        for (const row of wrap(page.ctx, value, w - 90)) {
-          if (y + step > h - 45) {
-            advance();
-            page.ctx.font = (isHeading ? '700 ' : '') + fontSize + 'px Arial';
-          }
-          page.ctx.fillStyle = '#272625';
-          page.ctx.fillText(row, 45, y + fontSize, w - 90);
-          y += step;
-        }
-      }
-      for (const blip of nodes(paragraph, 'blip')) {
-        const bitmap = await image(blip.getAttribute('r:embed'));
-        if (!bitmap) continue;
-        const fit = Math.min((w - 90) / bitmap.width, (h - 100) / bitmap.height, 1),
-          height = bitmap.height * fit;
-        if (y + height > h - 45) advance();
-        page.ctx.drawImage(bitmap, 45, y, bitmap.width * fit, height);
-        y += height + 6;
-        bitmap.close();
-      }
-      y += 5;
-    }
-    pages.push(page.page());
-    page.c.width = 1;
-    for (const [i, image] of pages.entries()) await send(image, i, pages.length);
-    return;
   }
   const ppt = await read('ppt/presentation.xml');
   if (!ppt) throw new Error('В файле отсутствует презентация PowerPoint');
@@ -300,6 +228,6 @@ export async function makePreviews(
     }
     return;
   }
-  if (/\.pdf$/i.test(file.name) || file.type === PDF_MIME) return pdf(file, send);
-  if (/\.(docx|pptx)$/i.test(file.name)) return office(file, send);
+  if (/\.pdf$/i.test(file.name) || file.type === PDF_MIME) return renderPdfPages(file, send);
+  if (/\.pptx$/i.test(file.name)) return office(file, send);
 }

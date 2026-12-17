@@ -205,3 +205,16 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+@media (min-width: 901px) and (min-height: 581px) {
+  .workspace-dialog.anchored-settings {
+    position: fixed;
+    inset: var(--anchor-top, 8px) auto auto var(--anchor-left, 8px);
+    margin: 0;
+    width: min(760px, calc(100vw - 90px));
+  }
+  .workspace-dialog.anchored-settings::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+}

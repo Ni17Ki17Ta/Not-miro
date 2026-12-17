@@ -14,6 +14,7 @@ model User {
   name      String
   boards    Board[]
   boardMemberships BoardMember[]
+  boardLinkVisits BoardLinkVisit[]
   createdAt DateTime @default(now())
   blockedAt DateTime?
   sessionVersion Int @default(0)
@@ -57,12 +58,14 @@ model Board {
   owner           User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   inviteToken     String   @unique
   inviteExpiresAt DateTime
+  linkStatsSince  DateTime @default(now())
   settings        Json?
   publicRole      String?
   permissions     Json?
   collaboration   Json?
   coverFrameId    String?
   members         BoardMember[]
+  linkVisits      BoardLinkVisit[]
   assets          BoardFile[]
   elements        String   @default("[]")
   createdAt       DateTime @default(now())
@@ -81,6 +84,17 @@ model BoardMember {
   @@id([boardId,userId])
   @@index([userId])
 }
+model BoardLinkVisit {
+  boardId String
+  token String
+  userId String
+  openedAt DateTime @default(now())
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([boardId, token, userId])
+  @@index([userId])
+}
+
 model BoardFile {
   id String @id @default(uuid())
   boardId String
@@ -94,7 +108,8 @@ model BoardFile {
 model BoardFilePage {
   fileId String
   page Int
+  revision Int @default(0)
   file BoardFile @relation(fields:[fileId], references:[id], onDelete:Cascade)
   content Bytes
-  @@id([fileId,page])
+  @@id([fileId, revision, page])
 }
