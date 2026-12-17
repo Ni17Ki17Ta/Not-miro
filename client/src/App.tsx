@@ -1,10 +1,10 @@
-import { useEffect } from 'react';
+import { lazy,Suspense,useEffect } from 'react';
 import { Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { useAuthStore } from './store/auth';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
-import Board from './pages/Board';
+const Board=lazy(()=>import('./pages/Board'));
 import { Toasts } from './components/Toasts';
 import { useSiteActivity } from './hooks/useSiteActivity';
 import Admin from './pages/Admin';
@@ -68,8 +68,8 @@ export default function App() {
         <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
         <Route path="/" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
         <Route path="/admin" element={<PrivateRoute><Admin /></PrivateRoute>} />
-        <Route path="/board/:id" element={<PrivateRoute><Board /></PrivateRoute>} />
-        <Route path="/join/:token" element={<PrivateRoute><Board /></PrivateRoute>} />
+        <Route path="/board/:id" element={<PrivateRoute><Suspense fallback={<div role="status">Загрузка доски…</div>}><Board /></Suspense></PrivateRoute>} />
+        <Route path="/join/:token" element={<PrivateRoute><Suspense fallback={<div role="status">Загрузка доски…</div>}><Board /></Suspense></PrivateRoute>} />
         <Route
           path="*"
           element={

@@ -1,0 +1,326 @@
+.board-container {
+  position: relative;
+  overflow: hidden;
+  height: 100dvh;
+  width: 100%;
+  isolation: isolate;
+}
+.board-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.board-message {
+  min-height: 80dvh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  color: var(--ink);
+}
+.board-topbar {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  z-index: 20;
+  pointer-events: none;
+}
+.board-titlebar,
+.board-actions,
+.zoom-bar,
+.page-nav {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+.board-titlebar {
+  min-width: 0;
+  padding-right: 12px;
+}
+.board-titlebar .title {
+  max-width: min(36vw, 380px);
+}
+.board-actions .btn-secondary {
+  padding: 0 10px;
+}
+.board-nav {
+  position: absolute;
+  z-index: 21;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  pointer-events: none;
+}
+.board-nav > * {
+  pointer-events: auto;
+}
+.zoom-bar button,
+.page-nav button,
+.zoom-menu button,
+.board-context button,
+.minimap button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.zoom-menu,
+.board-context,
+.inspector-panel {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 8px;
+  overflow: auto;
+}
+.zoom-menu {
+  width: min(270px, calc(100vw - 20px));
+  max-height: 62dvh;
+  display: grid;
+  gap: 3px;
+}
+.zoom-menu form {
+  display: flex;
+  gap: 6px;
+}
+.zoom-menu form input {
+  width: 85px;
+}
+.zoom-menu > button,
+.board-context button {
+  justify-content: flex-start;
+  text-align: left;
+}
+.zoom-levels {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+.zoom-bar button:hover,
+.zoom-menu button:hover,
+.page-nav button:hover,
+.board-context button:hover {
+  background: var(--sand);
+}
+.page-nav span {
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+}
+.board-context {
+  position: absolute;
+  z-index: 100;
+  width: 214px;
+  max-height: 72dvh;
+  display: grid;
+}
+.board-inspector {
+  position: absolute;
+  z-index: 19;
+  top: calc(max(10px, env(safe-area-inset-top)) + 57px);
+  right: max(10px, env(safe-area-inset-right));
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  pointer-events: none;
+}
+.board-inspector > * {
+  pointer-events: auto;
+}
+.inspector-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-shadow: var(--shadow);
+}
+.inspector-panel {
+  width: min(292px, calc(100vw - 20px));
+  max-height: calc(100dvh - 180px);
+  padding: 12px;
+}
+.inspector-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.inspector-fields {
+  display: grid;
+  gap: 6px;
+}
+.inspector-fields label {
+  display: grid;
+  grid-template-columns: 1fr minmax(50px, 95px);
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+.inspector-fields input,
+.inspector-fields select {
+  min-width: 0;
+  width: 100%;
+}
+.inspector-fields label.inspector-toggle {
+  display: flex;
+  min-height: 36px;
+}
+.inspector-toggle input {
+  width: 18px;
+}
+.compass-presets {
+  display: flex;
+  gap: 6px;
+}
+.canvas-hint {
+  position: absolute;
+  z-index: 18;
+  top: 65px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 26px);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: 12px;
+  padding: 7px 10px;
+  font-size: 0.8rem;
+}
+.board-text-edit {
+  position: absolute;
+  z-index: 22;
+  resize: both;
+  min-height: 72px;
+  max-height: 50dvh;
+  padding: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.minimap {
+  position: relative;
+  background: var(--surface);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.minimap canvas {
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+.minimap button {
+  position: absolute;
+  right: 0;
+  top: 0;
+  background: var(--surface);
+  font-size: 20px;
+}
+.board-container[data-theme='dark'] {
+  --surface: #292821;
+  --ink: #f6f2e9;
+  --muted: #c5bdb1;
+  --line: #555146;
+  --sand: #39372f;
+  --paper: #25241f;
+  --sage: #49513d;
+  --rose: #4c3b39;
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  .board-container[data-theme='system'] {
+    --surface: #292821;
+    --ink: #f6f2e9;
+    --muted: #c5bdb1;
+    --line: #555146;
+    --sand: #39372f;
+    --paper: #25241f;
+    --sage: #49513d;
+    --rose: #4c3b39;
+    color: var(--ink);
+  }
+}
+@media (max-width: 900px), (max-height: 580px) {
+  .board-topbar .board-titlebar .title {
+    max-width: clamp(35px, 21vw, 155px);
+    font-size: 0.83rem;
+  }
+  .board-titlebar .icon-btn,
+  .board-actions .icon-btn,
+  .zoom-bar button,
+  .page-nav button,
+  .board-context button,
+  .inspector-panel button,
+  .board-actions .btn-secondary {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .board-actions {
+    gap: 0;
+  }
+  .board-actions .board-duplicate {
+    display: none;
+  }
+  .board-nav {
+    gap: 4px;
+  }
+  .canvas-hint {
+    top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+    max-width: calc(100vw - 24px);
+  }
+  .inspector-trigger {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .inspector-trigger span {
+    display: none;
+  }
+  .board-text-edit {
+    resize: none;
+  }
+}
+@media (max-width: 359px) {
+  .board-nav {
+    right: 7px;
+  }
+  .zoom-bar {
+    gap: 0;
+    padding: 1px;
+  }
+  .zoom-bar button {
+    padding: 0 4px;
+  }
+  .board-topbar {
+    gap: 4px;
+  }
+}

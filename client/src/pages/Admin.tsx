@@ -9,9 +9,9 @@ const dateTime = (value: string) => new Date(value).toLocaleString('ru-RU');
 type Action = { kind: 'block' | 'unblock'; user: AdminUser } | { kind: 'delete'; user: DeletionPreview };
 
 function TrafficChart({ rows }: { rows: DailyStats[] }) {
-  const metrics = [{ key: 'visits', label: 'Посещения', color: '#2563eb' },
-    { key: 'newVisitors', label: 'Новые посетители', color: '#0f766e' },
-    { key: 'registrations', label: 'Новые регистрации', color: '#9333ea' }] as const;
+  const metrics = [{ key: 'visits', label: 'Посещения', color: '#5f6b3b' },
+    { key: 'newVisitors', label: 'Новые посетители', color: '#a3533b' },
+    { key: 'registrations', label: 'Новые регистрации', color: '#66537b' }] as const;
   const [shown, setShown] = useState<string[]>(metrics.map((m) => m.key));
   const max = Math.max(1, ...rows.flatMap((row) => metrics.filter((m) => shown.includes(m.key)).map((m) => row[m.key])));
   const x = (index: number) => 48 + index / Math.max(1, rows.length - 1) * 860;
@@ -22,9 +22,9 @@ function TrafficChart({ rows }: { rows: DailyStats[] }) {
         ? current.filter((key) => key !== metric.key) : [...current, metric.key])} />{metric.label}
     </label>)}</div>
     {!rows.length ? <p className="admin-empty">Данных пока нет. Прошлые посещения не восстанавливаются.</p> : <>
-      <svg className="admin-chart" viewBox="0 0 960 270" role="img" aria-label="Посещения, новые браузеры и регистрации по дням UTC">
+      <div className="admin-points"><svg className="admin-chart" viewBox="0 0 960 270" role="img" aria-label="Посещения, новые браузеры и регистрации по дням UTC">
         {[0, 0.5, 1].map((part) => <g key={part}>
-          <line x1="48" x2="908" y1={y(max * part)} y2={y(max * part)} stroke="#e2e8f0" />
+          <line x1="48" x2="908" y1={y(max * part)} y2={y(max * part)} stroke="#ded7d0" />
           <text x="38" y={y(max * part) + 4} textAnchor="end">{(max * part).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</text>
         </g>)}
         {metrics.filter((metric) => shown.includes(metric.key)).map((metric) => <g key={metric.key}>
@@ -36,7 +36,7 @@ function TrafficChart({ rows }: { rows: DailyStats[] }) {
         </g>)}
         {rows.filter((_, i) => i === 0 || i === rows.length - 1 || i % Math.max(1, Math.ceil(rows.length / 6)) === 0).map((row) =>
           <text key={row.date} x={x(rows.indexOf(row))} y="248" textAnchor="middle">{row.date.slice(5).split('-').reverse().join('.')}</text>)}
-      </svg>
+      </svg></div>
       <details><summary>Точные значения по дням</summary><div className="admin-table-scroll"><table>
         <thead><tr><th>Дата, UTC</th>{metrics.map((m) => <th key={m.key}>{m.label}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.date}><td>{row.date}</td>{metrics.map((m) => <td key={m.key}>{row[m.key]}</td>)}</tr>)}</tbody>

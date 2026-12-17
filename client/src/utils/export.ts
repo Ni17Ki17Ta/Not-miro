@@ -1,30 +1,48 @@
-import Konva from 'konva';
-import { exportSizing } from './exportSizing';
+import { makePlan, type ExportInput, type ExportOptions } from '../workspace/plan';
+import { asBlob, renderPage, renderVector, yieldFrame } from '../workspace/render';
+import { backupBlob } from '../workspace/backup';
 
-export function exportBoardPNG(content: Konva.Group, title: string, dark = false) {
-  if (!content.getChildren().length) throw new Error('На доске пока нет объектов');
-  for (const node of content.find('Image')) {
-    const image = (node as Konva.Image).image() as HTMLImageElement | undefined;
-    if (!image || !image.complete || !image.naturalWidth) throw new Error('Дождитесь загрузки всех изображений');
+export async function exportBoard(input: ExportInput, options: ExportOptions, progress: (fraction: number) => void): Promise<Blob> {
+  const { tiles, elements, rect } = makePlan(input, options);
+  const { settings } = input;
+  progress(0.01);
+  await yieldFrame();
+  switch (options.format) {
+    case 'json': return backupBlob(elements, settings);
+    case 'svg': return renderVector(elements, rect, settings, options, progress);
+    case 'docx':
+    case 'pdf': {
+      const { makeDocument } = await import('../workspace/documents');
+      // PDF and DOCX encoders keep page resources until the document is packed.
+      const perPageBudget = 72_000_000 / tiles.length;
+      let totalBytes = 0;
+      return makeDocument(options, elements, tiles.length, async index => {
+        progress((index + 0.1) / tiles.length);
+        await yieldFrame();
+        const tile = tiles[index];
+        const scale = Math.min(options.scale, Math.sqrt(perPageBudget / tile.width / tile.height));
+        const canvas = await renderPage(elements, tile, settings, { ...options, scale });
+        const { width, height } = canvas;
+        const blob = await asBlob(canvas);
+        canvas.width = canvas.height = 1;
+        totalBytes += blob.size;
+        if (totalBytes > 96 * 1024 * 1024) throw new Error('Файл слишком большой. Попробуйте меньший масштаб или меньше страниц.');
+        return { width, height, bytes: new Uint8Array(await blob.arrayBuffer()) };
+      });
+    }
+    default: {
+      const canvas = await renderPage(elements, rect, settings, options, false, undefined, progress);
+      return asBlob(canvas, 'image/' + options.format, options.quality);
+    }
   }
-  const clone = content.clone({ x: 0, y: 0, scaleX: 1, scaleY: 1, listening: false });
-  for (const node of clone.find(() => true)) node.setAttrs({ shadowEnabled: false, draggable: false, listening: false });
-  const bounds = clone.getClientRect({ skipShadow: true });
-  const size = exportSizing(bounds);
-  const container = document.createElement('div');
-  const stage = new Konva.Stage({ container, width: size.pixelWidth, height: size.pixelHeight });
-  try {
-    const layer = new Konva.Layer({ listening: false });
-    stage.add(layer);
-    layer.add(new Konva.Rect({ width: size.pixelWidth, height: size.pixelHeight, fill: dark ? '#333' : '#fff' }));
-    clone.setAttrs({ x: -size.x * size.scale, y: -size.y * size.scale, scaleX: size.scale, scaleY: size.scale });
-    layer.add(clone);
-    layer.draw();
-    const link = document.createElement('a');
-    link.download = `${title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || 'not-miro'}.png`;
-    link.href = stage.toDataURL({ pixelRatio: 1 });
-    document.body.append(link);
-    link.click();
-    link.remove();
-  } finally { stage.destroy(); clone.destroy(); container.remove(); }
+}
+
+export function downloadBlob(blob: Blob, title: string, extension: string) {
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const name = title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || 'Доска';
+  link.download = name + '.' + extension;
+  link.href = href; document.body.append(link); link.click(); link.remove();
+  // Allow the browser to start reading the URL before releasing it.
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }

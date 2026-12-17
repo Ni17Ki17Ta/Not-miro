@@ -1,98 +1,12 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ChevronRight, Download, DraftingCompass, Ellipsis, Eraser, Hand, ImagePlus,
+  MousePointer2, PaintBucket, PanelLeftOpen, Redo2, Settings2, SlidersHorizontal, Trash2, Type, Undo2, Upload, X } from 'lucide-react';
 import { useBoardStore } from '../store/board';
-import type { Tool, LineStyle } from '../types';
-import selectIcon from '../assets/toolbar/select.png';
-import penIcon from '../assets/toolbar/pen.png';
-import eraserIcon from '../assets/toolbar/eraser.png';
-import starIcon from '../assets/toolbar/star.png';
-import textIcon from '../assets/toolbar/text.png';
-import imageIcon from '../assets/toolbar/image.png';
-import paletteIcon from '../assets/toolbar/palette.png';
-import settingsIcon from '../assets/toolbar/settings.png';
-import handIcon from '../assets/toolbar/hand.png';
-import rectIcon from '../assets/toolbar/rect.png';
-import ellipseIcon from '../assets/toolbar/ellipse.png';
-import triangleIcon from '../assets/toolbar/triangle.png';
-import diamondIcon from '../assets/toolbar/diamond.png';
-import lineIcon from '../assets/toolbar/line.png';
-import polylineIcon from '../assets/toolbar/polyline.png';
-import solidIcon from '../assets/toolbar/solid.png';
-import dashedIcon from '../assets/toolbar/dashed.png';
-import dottedIcon from '../assets/toolbar/dotted.png';
-import wavyIcon from '../assets/toolbar/wavy.png';
-import undoIcon from '../assets/toolbar/undo.png';
-import redoIcon from '../assets/toolbar/redo.png';
-import clearIcon from '../assets/toolbar/clear.png';
-
-const TOOLS: { id: Tool; label: string; image: string }[] = [
-  { id: 'select', label: 'Выделить', image: selectIcon },
-  { id: 'hand', label: 'Рука', image: handIcon },
-  { id: 'pen', label: 'Карандаш', image: penIcon },
-  { id: 'eraser', label: 'Ластик', image: eraserIcon },
-  { id: 'rect', label: 'Прямоугольник', image: rectIcon },
-  { id: 'ellipse', label: 'Эллипс (Shift — круг)', image: ellipseIcon },
-  { id: 'triangle', label: 'Треугольник', image: triangleIcon },
-  { id: 'diamond', label: 'Ромб', image: diamondIcon },
-  { id: 'star', label: 'Звезда', image: starIcon },
-  { id: 'line', label: 'Линия', image: lineIcon },
-  { id: 'polyline', label: 'Прямая по точкам (двойной клик — завершить, Esc — отменить)', image: polylineIcon },
-  { id: 'text', label: 'Текст', image: textIcon },
-  { id: 'image', label: 'Картинка (или Ctrl+V над доской)', image: imageIcon },
-];
-
-// Alpha bounds keep visible icons aligned despite different transparent margins.
-const ICON_FRAMES: Record<string, [number, number, number, number, number, number]> = {
-  [clearIcon]: [1254, 1254, 182, 113, 1069, 1151],
-  [dashedIcon]: [1254, 1254, 148, 590, 1106, 664],
-  [diamondIcon]: [1254, 1254, 200, 113, 1052, 1140],
-  [dottedIcon]: [1402, 1122, 125, 484, 1277, 639],
-  [ellipseIcon]: [1254, 1254, 176, 148, 1054, 1133],
-  [eraserIcon]: [1254, 1254, 111, 133, 1138, 1164],
-  [handIcon]: [1254, 1254, 120, 115, 1104, 1163],
-  [imageIcon]: [1254, 1254, 167, 190, 1081, 1103],
-  [lineIcon]: [1254, 1254, 181, 188, 1075, 1078],
-  [paletteIcon]: [1254, 1254, 177, 192, 1051, 1083],
-  [penIcon]: [1254, 1254, 149, 151, 1105, 1111],
-  [polylineIcon]: [1254, 1254, 112, 233, 1137, 1083],
-  [rectIcon]: [1254, 1254, 107, 305, 1145, 957],
-  [redoIcon]: [1254, 1254, 169, 179, 1108, 1124],
-  [selectIcon]: [1254, 1254, 171, 146, 1072, 1076],
-  [settingsIcon]: [1254, 1254, 151, 154, 1097, 1093],
-  [solidIcon]: [1402, 1122, 139, 531, 1263, 592],
-  [starIcon]: [1254, 1254, 142, 174, 1110, 1090],
-  [textIcon]: [1254, 1254, 164, 171, 1082, 1083],
-  [triangleIcon]: [1254, 1254, 138, 209, 1114, 1060],
-  [undoIcon]: [1254, 1254, 167, 174, 1039, 1105],
-  [wavyIcon]: [1254, 1254, 84, 500, 1159, 773],
-};
-
-function ToolbarIcon({ src }: { src: string }) {
-  const [canvasWidth, canvasHeight, left, top, right, bottom] = ICON_FRAMES[src];
-  const width = right - left;
-  const height = bottom - top;
-  const scale = 28 / Math.max(width, height);
-
-  return (
-    <span aria-hidden="true" style={{ position: 'relative', display: 'block', width: 28, height: 28, flexShrink: 0 }}>
-      <img src={src} alt="" draggable={false} style={{
-        position: 'absolute', display: 'block', maxWidth: 'none',
-        width: canvasWidth * scale, height: canvasHeight * scale,
-        left: (28 - width * scale) / 2 - left * scale,
-        top: (28 - height * scale) / 2 - top * scale,
-      }} />
-    </span>
-  );
-}
-
-const COLORS = ['#1a1a1a', '#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c'];
-const LINE_STYLES: { id: LineStyle; label: string; image: string }[] = [
-  { id: 'solid', label: 'Сплошная', image: solidIcon },
-  { id: 'dashed', label: 'Пунктир', image: dashedIcon },
-  { id: 'dotted', label: 'Точки', image: dottedIcon },
-  { id: 'wavy', label: 'Волнистая', image: wavyIcon },
-];
-const FONTS = ['Arial', 'Times New Roman', 'Courier New', 'Georgia', 'Verdana'];
-const FONT_SIZES = [12, 16, 20, 24, 32, 48];
+import type { Tool } from '../types';
+import { shapes } from '../drawing';
+import { brushes, BrushCatalog, EraserCatalog, ShapeCatalog, ShapeIcon } from './ToolCatalog';
+import { ToolOptions } from './ToolOptions';
+import './Toolbar.css';
 
 interface ToolbarProps {
   onUndo: () => void;
@@ -102,162 +16,134 @@ interface ToolbarProps {
   canRedo: boolean;
   onOpenSettings: () => void;
   onInsertImage: (file: File) => Promise<void>;
+  onExport: () => void;
+  onImport: (file: File) => void;
 }
 
-export function Toolbar({
-  onUndo, onRedo, onClear, canUndo, canRedo, onOpenSettings, onInsertImage,
-}: ToolbarProps) {
-  const tool = useBoardStore((s) => s.tool);
-  const setTool = useBoardStore((s) => s.setTool);
-  const color = useBoardStore((s) => s.color);
-  const setColor = useBoardStore((s) => s.setColor);
-  const strokeWidth = useBoardStore((s) => s.strokeWidth);
-  const setStrokeWidth = useBoardStore((s) => s.setStrokeWidth);
-  const lineStyle = useBoardStore((s) => s.lineStyle);
-  const setLineStyle = useBoardStore((s) => s.setLineStyle);
-  const fontSize = useBoardStore((s) => s.fontSize);
-  const setFontSize = useBoardStore((s) => s.setFontSize);
-  const fontFamily = useBoardStore((s) => s.fontFamily);
-  const setFontFamily = useBoardStore((s) => s.setFontFamily);
-  const isOwner = useBoardStore((s) => s.isOwner);
-  const selectedId = useBoardStore((s) => s.selectedId);
-  const elements = useBoardStore((s) => s.elements);
+type Pane = 'tools' | 'shape' | 'pen' | 'eraser' | 'options' | 'more';
+type Item = { label: string; icon: ReactNode; run: () => void; active?: boolean; disabled?: boolean; pane?: Pane };
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+export function Toolbar({ onUndo, onRedo, onClear, canUndo, canRedo, onOpenSettings, onInsertImage, onExport, onImport }: ToolbarProps) {
+  const tool = useBoardStore(s => s.tool);
+  const setTool = useBoardStore(s => s.setTool);
+  const { brush, shape, eraserMode } = useBoardStore(s => s.options);
+  const hidden = useBoardStore(s => s.personal.hideToolbar);
+  const isOwner = useBoardStore(s => s.isOwner);
+  const setPersonal = useBoardStore(s => s.setPersonal);
+  const color = useBoardStore(s => s.color);
+  const [pane, setPane] = useState<Pane | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLInputElement>(null);
+  const json = useRef<HTMLInputElement>(null);
+  const close = () => setPane(null);
+  const toggle = (id: Pane) => setPane(current => current === id ? null : id);
 
-  const selectedElement = selectedId ? elements.get(selectedId) : null;
-  const isTextSelected = selectedElement?.type === 'text' || tool === 'text';
+  useEffect(() => {
+    if (!pane) return;
+    const dismiss = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setPane(null); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); setPane(null); }
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [pane]);
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (file) await onInsertImage(file);
-  };
+  if (hidden) return <button className="show-tools icon-btn" aria-label="Показать инструменты"
+    title="Показать инструменты" onClick={() => setPersonal({ hideToolbar: false })}><PanelLeftOpen size={20}/></button>;
 
-  const btnStyle = (active: boolean): React.CSSProperties => ({
-    width: 40, height: 40, flexShrink: 0,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 8, fontSize: 16,
-    background: active ? '#007bff' : '#f0f0f0',
-    color: active ? '#fff' : '#333',
-    transition: 'background 0.15s',
+  const BrushIcon = brushes[brush].icon;
+  const choose = (id: Tool, label: string, icon: ReactNode, panel?: Pane): Item => ({
+    label, icon, active: tool === id, pane: panel, run: () => {
+      if (tool !== id) setTool(id);
+      if (panel) toggle(panel);
+      else close();
+    },
   });
+  const action = (label: string, icon: ReactNode, callback: () => void, disabled = false): Item =>
+    ({ label, icon, disabled, run: () => { close(); callback(); } });
 
-  return (
-    <div
-      style={{
-        position: 'absolute', top: 70, left: '50%', transform: 'translateX(-50%)',
-        display: 'flex', alignItems: 'center', gap: 4, padding: 8,
-        background: '#fff', borderRadius: 12, boxShadow: '0 2px 16px rgba(0,0,0,0.12)',
-        zIndex: 10, flexWrap: 'wrap', maxWidth: 'calc(100vw - 40px)',
-      }}
-    >
-      {TOOLS.map((t) => (
-        <button
-          key={t.id}
-          onClick={() => {
-            setTool(t.id);
-            if (t.id === 'image') fileInputRef.current?.click();
-          }}
-          style={btnStyle(tool === t.id)}
-          title={t.label}
-          aria-label={t.label}
-        >
-          <ToolbarIcon src={t.image} />
-        </button>
-      ))}
+  const main: Item[] = [
+    choose('select', 'Выделить', <MousePointer2/>),
+    choose('hand', 'Рука', <Hand/>),
+    choose('pen', 'Рисование', <BrushIcon/>, 'pen'),
+    choose('eraser', 'Ластик', <Eraser/>, 'eraser'),
+    choose('shape', 'Фигуры', <ShapeIcon id={shape}/>, 'shape'),
+    choose('compass', 'Циркуль', <DraftingCompass/>),
+    choose('bucket', 'Заливка', <PaintBucket/>),
+    choose('text', 'Текст', <Type/>),
+    action('Изображение', <ImagePlus/>, () => image.current?.click()),
+  ];
+  const current = main.find(item => item.active) ?? main[0];
+  const configurable = ['pen','shape','compass','text','bucket','eraser'].includes(tool);
+  const toolLabel = tool === 'pen' ? brushes[brush].label : tool === 'shape' ? shapes.find(s => s.id === shape)?.name
+    : tool === 'eraser' ? (eraserMode === 'partial' ? 'Частичное стирание' : 'Объект целиком') : current.label;
+  const optionsButton = {
+    label: configurable ? 'Параметры инструмента' : 'Действия с доской',
+    icon: <><SlidersHorizontal/>{configurable && tool !== 'eraser' && <i className="ink-dot" style={{ backgroundColor: color }}/>}</>,
+    pane: 'options' as const, run: () => toggle('options'),
+  };
+  const undo = action('Отменить', <Undo2/>, onUndo, !canUndo);
+  const redo = action('Повторить', <Redo2/>, onRedo, !canRedo);
+  const download = action('Скачать', <Download/>, onExport);
+  const settings = action('Настройки доски', <Settings2/>, onOpenSettings);
+  const extra = isOwner ? [
+    action('Импорт JSON', <Upload/>, () => json.current?.click()),
+    action('Очистить доску', <Trash2/>, onClear),
+  ] : [];
+  const quick = [undo, redo, download, settings, ...extra];
+  const titles = { tools: 'Инструменты', pen: 'Рисование', eraser: 'Ластик', shape: 'Фигуры', options: configurable ? toolLabel : 'Действия с доской', more: 'Ещё' };
+  const render = ({ icon, label, active, disabled, run, pane: target }: Item) =>
+    <button key={label} type="button" aria-label={label} title={label} aria-pressed={active}
+      aria-expanded={target ? pane === target : undefined} disabled={disabled} onClick={run}>
+      {icon}<span className="dock-label">{label}</span>
+      {target && target !== 'options' && target !== 'more' && <ChevronRight className="dock-arrow" size={10}/>}
+    </button>;
 
-      <input type="file" accept="image/*" ref={fileInputRef} onChange={handleImageUpload} style={{ display: 'none' }} />
-
-      <div style={{ width: 1, height: 32, background: '#ddd', margin: '0 6px' }} />
-
-      {COLORS.map((c) => (
-        <button
-          key={c}
-          onClick={() => setColor(c)}
-          style={{
-            ...btnStyle(false),
-            border: color === c ? '2px solid #007bff' : '2px solid transparent',
-          }}
-          title={c}
-          aria-label={`Цвет ${c}`}
-        >
-          <span style={{ width: 24, height: 24, borderRadius: '50%', background: c,
-            boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
-        </button>
-      ))}
-
-      <label
-        style={{
-          ...btnStyle(false), position: 'relative', cursor: 'pointer',
-          overflow: 'hidden',
-        }}
-        title="Свой цвет"
-      >
-        <ToolbarIcon src={paletteIcon} />
-        <input type="color" value={color} onChange={(e) => setColor(e.target.value)}
-          aria-label="Свой цвет"
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, border: 'none', padding: 0, cursor: 'pointer' }} />
-      </label>
-
-      <div style={{ width: 1, height: 32, background: '#ddd', margin: '0 6px' }} />
-
-      {LINE_STYLES.map((ls) => (
-        <button key={ls.id} onClick={() => setLineStyle(ls.id)}
-          style={{
-            ...btnStyle(lineStyle === ls.id),
-            border: lineStyle === ls.id ? '1px solid #007bff' : '1px solid transparent',
-          }}
-          title={ls.label}
-          aria-label={ls.label}
-        >
-          <ToolbarIcon src={ls.image} />
-        </button>
-      ))}
-
-      <div style={{ width: 1, height: 32, background: '#ddd', margin: '0 6px' }} />
-
-      <input type="range" min={1} max={10} value={strokeWidth}
-        onChange={(e) => setStrokeWidth(Number(e.target.value))}
-        style={{ width: 80, cursor: 'pointer' }}
-        title={`Толщина ${strokeWidth}px`} />
-
-      {isTextSelected && (
-        <>
-          <div style={{ width: 1, height: 32, background: '#ddd', margin: '0 6px' }} />
-          <select value={fontFamily} onChange={(e) => setFontFamily(e.target.value)}
-            style={{ padding: 6, borderRadius: 6, border: '1px solid #ddd' }}>
-            {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
-          </select>
-          <select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))}
-            style={{ padding: 6, borderRadius: 6, border: '1px solid #ddd' }}>
-            {FONT_SIZES.map((s) => <option key={s} value={s}>{s}px</option>)}
-          </select>
-        </>
-      )}
-
-      <div style={{ width: 1, height: 32, background: '#ddd', margin: '0 6px' }} />
-
-      <button onClick={onUndo} disabled={!canUndo}
-        style={{ ...btnStyle(false), opacity: canUndo ? 1 : 0.4 }} title="Отменить (Ctrl+Z)" aria-label="Отменить">
-        <ToolbarIcon src={undoIcon} />
+  return <div ref={root} className="tool-dock">
+    <input hidden ref={image} type="file" accept="image/*" onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) void onInsertImage(file);
+    }}/>
+    <input hidden ref={json} type="file" accept=".json,application/json" onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) onImport(file);
+    }}/>
+    <nav className="desktop-dock dock-surface" aria-label="Инструменты">
+      {main.map(render)}
+      {configurable && render(optionsButton)}
+      <hr/>
+      {[undo, redo, download, settings].map(render)}
+      {isOwner && render({ label: 'Ещё', icon: <Ellipsis/>, run: () => toggle('more'), pane: 'more' })}
+    </nav>
+    <nav className="mobile-dock dock-surface" aria-label="Инструменты">
+      <button onClick={() => pane ? close() : setPane('tools')} aria-expanded={!!pane}
+        aria-label={pane ? 'Свернуть инструменты' : `Открыть инструменты, выбран — ${toolLabel}`} title={toolLabel} aria-pressed="true">
+        {pane ? <X/> : current.icon}
       </button>
-      <button onClick={onRedo} disabled={!canRedo}
-        style={{ ...btnStyle(false), opacity: canRedo ? 1 : 0.4 }} title="Повторить (Ctrl+Y)" aria-label="Повторить">
-        <ToolbarIcon src={redoIcon} />
-      </button>
-
-      <button onClick={onOpenSettings} style={btnStyle(false)} title="Настройки доски" aria-label="Настройки доски">
-        <ToolbarIcon src={settingsIcon} />
-      </button>
-
-      {isOwner && (
-        <button onClick={onClear}
-          style={{ ...btnStyle(false), background: '#fee' }}
-          title="Очистить доску" aria-label="Очистить доску">
-          <ToolbarIcon src={clearIcon} />
-        </button>
-      )}
-    </div>
-  );
+      {render(optionsButton)}
+      <div className="quick-undo">{render(undo)}</div>
+    </nav>
+    {pane && <section key={pane} className={`tool-popup dock-surface pane-${pane}`} aria-label={titles[pane]}>
+      <header>
+        {pane !== 'tools' && <button className="icon-btn dock-back" aria-label="К инструментам" onClick={() => setPane('tools')}><ArrowLeft size={18}/></button>}
+        <h2>{titles[pane]}</h2>
+        {pane !== 'options' && pane !== 'more' && configurable && render(optionsButton)}
+        <button className="icon-btn" aria-label="Закрыть меню" onClick={close}><X size={18}/></button>
+      </header>
+      <div className="tool-scroll">
+        {pane === 'tools' && <div className="tool-launcher">{main.map(render)}<hr/>{quick.map(render)}</div>}
+        {pane === 'shape' && <ShapeCatalog done={close}/>}
+        {pane === 'pen' && <BrushCatalog done={close}/>}
+        {pane === 'eraser' && <EraserCatalog done={close}/>}
+        {pane === 'options' && (configurable ? <ToolOptions/> : <div className="quick-actions">{quick.map(render)}</div>)}
+        {pane === 'more' && <div className="quick-actions">{extra.map(render)}</div>}
+      </div>
+    </section>}
+  </div>;
 }

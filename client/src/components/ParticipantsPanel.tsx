@@ -1,82 +1,31 @@
+import { useEffect, useRef } from 'react';
+import { UsersRound } from 'lucide-react';
 import { useBoardStore } from '../store/board';
 
 export function ParticipantsPanel() {
   const participants = useBoardStore((s) => s.participants);
-  const cursors = useBoardStore((s) => s.cursors);
-
-  // Собираем уникальных участников: те, что в списке + те, чьи курсоры мы видим
-  const allUsers = Array.from(
-    new Map([
-      ...participants.map((p) => [p.socketId, p] as const),
-      ...Array.from(cursors.values()).map((c) => [
-        c.socketId,
-        { socketId: c.socketId, userName: c.userName, color: c.color },
-      ] as const),
-    ]).values(),
-  );
-
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        padding: 12,
-        background: '#fff',
-        borderRadius: 12,
-        boxShadow: '0 2px 12px rgba(0,0,0,0.08)',
-        minWidth: 180,
-        maxWidth: 240,
-        maxHeight: 300,
-        overflowY: 'auto',
-      }}
-    >
-      <div
-        style={{
-          fontSize: 12,
-          fontWeight: 600,
-          textTransform: 'uppercase',
-          color: '#888',
-          letterSpacing: 0.5,
-          marginBottom: 4,
-        }}
-      >
-        Участники ({allUsers.length})
-      </div>
-
-      {allUsers.length === 0 ? (
-        <div style={{ fontSize: 13, color: '#aaa', fontStyle: 'italic' }}>
-          Только вы
-        </div>
-      ) : (
-        allUsers.map((user) => (
-          <div
-            key={user.socketId}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 13,
-              color: '#333',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-            title={user.userName}
-          >
-            <span
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: '50%',
-                background: user.color,
-                flexShrink: 0,
-              }}
-            />
-            {user.userName}
-          </div>
-        ))
-      )}
-    </div>
-  );
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (e: PointerEvent | KeyboardEvent) => {
+      if (!menu.current?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !menu.current.contains(e.target as Node)) {
+        menu.current.open = false;
+      }
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  return <details ref={menu} className="participants">
+    <summary title="Участники" aria-label={`Участники, включая вас, ${participants.length + 1}`}>
+      <UsersRound size={18} />{participants.length + 1}
+    </summary>
+    <ul>
+      <li><strong>{participants.length ? 'Вы' : 'Только вы'}</strong></li>
+      {participants.map((person) => <li key={person.socketId}><i style={{ background: person.color }}/>{person.userName}</li>)}
+    </ul>
+  </details>;
 }

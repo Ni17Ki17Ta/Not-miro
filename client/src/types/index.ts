@@ -1,3 +1,4 @@
+import type { WorkspaceSettings } from '../workspace/settings';
 export interface User {
   isAdmin?: boolean;
   id: string;
@@ -25,7 +26,9 @@ export interface BoardListItem {
 }
 
 // Расширяем набор фигур
+export type Brush = 'pen' | 'pencil' | 'felt' | 'marker' | 'brush' | 'calligraphy';
 export type ElementType =
+  | 'shape' | 'compass' | 'region' | 'arrow' | 'sticky'
   | 'pen'
   | 'rect'
   | 'ellipse'
@@ -38,6 +41,7 @@ export type ElementType =
   | 'image';
 
 export type Tool =
+  | 'shape' | 'compass' | 'bucket'
   | 'select'
   | 'hand'
   | 'pen'
@@ -61,6 +65,26 @@ export interface BoardElement {
   x: number;
   y: number;
   points?: number[];
+  shape?: string;
+  brush?: Brush;
+  smoothing?: number;
+  pressureSensitivity?: number;
+  pressures?: number[];
+  opacity?: number;
+  fillOpacity?: number;
+  lineCap?: 'round' | 'square' | 'butt';
+  rotation?: number;
+  groupId?: string;
+  locked?: boolean;
+  sides?: number;
+  hiddenEdges?: boolean;
+  startAngle?: number;
+  sweepAngle?: number;
+  sector?: boolean;
+  showCenter?: boolean;
+  showRadii?: boolean;
+  regionPath?: string;
+  masks?: {points:number[];radius:number}[];
   width?: number;
   height?: number;
   radius?: number;
@@ -79,12 +103,16 @@ export interface BoardElement {
 }
 
 export type Operation =
+  | { type: 'settings'; settings: WorkspaceSettings }
   | { type: 'add'; element: BoardElement }
   | { type: 'update'; element: BoardElement }
   | { type: 'remove'; elementId: string; createdBy: string }
   | { type: 'clear'; byUserId: string };
 
-export interface HistoryEntry {
+export type HistoryEntry =
+  | {type:'settings'; before:WorkspaceSettings; after:WorkspaceSettings}
+  | {type:'batch'; entries:HistoryEntry[]}
+  | {
   type: 'add' | 'update' | 'remove';
   element: BoardElement;
   elements?: BoardElement[];

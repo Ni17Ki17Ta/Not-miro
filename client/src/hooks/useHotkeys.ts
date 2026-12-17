@@ -6,7 +6,7 @@ export function useHotkeys(onUndo: () => void, onRedo: () => void) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (isEditableTarget(target)) return;
+      if (isEditableTarget(target) || document.querySelector('dialog[open]')) return;
 
       // Ctrl+Z / Cmd+Z — отменить
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {

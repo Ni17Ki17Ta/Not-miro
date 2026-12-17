@@ -1,10 +1,20 @@
+import { defaultSettings, defaultPersonal, personalSchema, type WorkspaceSettings, type PersonalSettings } from '../workspace/settings';
+import {initialOptions, switchPreset, type ToolOptions} from './presets';
 import { create } from 'zustand';
 import type { BoardElement, Participant, RemoteCursor, ConnectionState, Tool, LineStyle, BoardBackground, HistoryEntry, Operation } from '../types';
 import { historyOperations } from '../utils/history';
 
 interface Viewport { x: number; y: number; scale: number; }
 
-interface BoardStore {
+export interface BoardStore {
+  settings: WorkspaceSettings;
+  personal: PersonalSettings;
+  options: ToolOptions;
+  ready: boolean;
+  setOptions:(options:Partial<ToolOptions>)=>void;
+  setPersonal:(personal:Partial<PersonalSettings>)=>void;
+  loadPersonal:(userId:string)=>void;
+  applyOperations:(ops:Operation[])=>void;
   elements: Map<string, BoardElement>;
   tool: Tool;
   color: string;
@@ -29,7 +39,7 @@ interface BoardStore {
 
   setBackground: (bg: BoardBackground) => void;
   setElements: (elements: BoardElement[]) => void;
-  applyRemoteOperation: (op: { type: 'add' | 'update' | 'remove' | 'clear'; element?: BoardElement; elementId?: string; }) => void;
+  applyRemoteOperation: (op: Operation) => void;
   addElement: (element: BoardElement) => void;
   addElements: (elements: BoardElement[]) => void;
   updateElement: (element: BoardElement) => void;
@@ -62,8 +72,35 @@ interface BoardStore {
   resetBoard: () => void;
 }
 
+let personalKey = 'not-miro:personal';
+
+function apply(state:BoardStore, ops:Operation[]){
+  const elements=new Map(state.elements);
+  let settings=state.settings;
+  for(const op of ops){
+    if(op.type==='clear') elements.clear();
+    else if(op.type==='settings') settings=op.settings;
+    else if(op.type==='remove') elements.delete(op.elementId);
+    else elements.set(op.element.id, op.element);
+  }
+  const selectedIds=state.selectedIds.filter(id=>elements.has(id));
+  return {elements,settings,selectedIds,selectedId:selectedIds[0]??null};
+}
+
 export const useBoardStore = create<BoardStore>((set, get) => ({
   elements: new Map(),
+  ready:false, settings:defaultSettings, personal:defaultPersonal, options:initialOptions,
+  setOptions: patch=>set(s=>switchPreset(s,s.tool,patch)),
+  setPersonal: patch=>set(s=>{
+    const personal={...s.personal,...patch};
+    try { localStorage.setItem(personalKey,JSON.stringify(personal)); } catch {}
+    return {personal};
+  }),
+  loadPersonal:userId=>{
+    personalKey='not-miro:personal:'+userId;
+    try{set({personal:personalSchema.parse(JSON.parse(localStorage.getItem(personalKey)??'null'))});}
+    catch {set({personal:defaultPersonal});}
+  },
   tool: 'select',
   color: '#1a1a1a',
   fillColor: 'transparent',
@@ -95,17 +132,8 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     set({ elements: map });
   },
 
-  applyRemoteOperation: (op) => {
-    set((state) => {
-      const elements = new Map(state.elements);
-      if (op.type === 'add' && op.element) elements.set(op.element.id, op.element);
-      else if (op.type === 'update' && op.element) elements.set(op.element.id, op.element);
-      else if (op.type === 'remove' && op.elementId) elements.delete(op.elementId);
-      else if (op.type === 'clear') elements.clear();
-      return { elements };
-    });
-  },
-
+  applyOperations:ops=>set(s=>apply(s,ops)),
+  applyRemoteOperation:op=>set(s=>({...apply(s,[op]),...(op.type==='clear'?{history:[],future:[]}: {})})),
   addElement: (element) => set((state) => {
     const elements = new Map(state.elements);
     elements.set(element.id, element);
@@ -147,7 +175,7 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     return { elements };
   }),
 
-  setTool: (tool) => set({ tool, selectedId: null, selectedIds: [] }),
+  setTool: (tool) => set(s=>({...switchPreset(s,tool,{}), tool, selectedId: null, selectedIds: [] })),
   setColor: (color) => set({ color }),
   setFillColor: (fillColor) => set({ fillColor }),
   setStrokeWidth: (strokeWidth) => set({ strokeWidth }),
@@ -188,14 +216,8 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     const { history, elements } = get();
     if (history.length === 0) return [];
     const entry = history[history.length - 1];
-    const newElements = new Map(elements);
     const operations = historyOperations(entry, elements, true);
-    for (const op of operations) {
-      if (op.type === 'remove') newElements.delete(op.elementId);
-      else if (op.type === 'add' || op.type === 'update') newElements.set(op.element.id, op.element);
-    }
-    const selectedIds = get().selectedIds.filter((id) => newElements.has(id));
-    set({ elements: newElements, selectedIds, selectedId: selectedIds[0] ?? null, history: history.slice(0, -1), future: [...get().future, entry] });
+    set({ ...apply(get(),operations), history: history.slice(0, -1), future: [...get().future, entry] });
     return operations;
   },
 
@@ -203,20 +225,15 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
     const { future, elements } = get();
     if (future.length === 0) return [];
     const entry = future[future.length - 1];
-    const newElements = new Map(elements);
     const operations = historyOperations(entry, elements, false);
-    for (const op of operations) {
-      if (op.type === 'remove') newElements.delete(op.elementId);
-      else if (op.type === 'add' || op.type === 'update') newElements.set(op.element.id, op.element);
-    }
-    const selectedIds = get().selectedIds.filter((id) => newElements.has(id));
-    set({ elements: newElements, selectedIds, selectedId: selectedIds[0] ?? null, history: [...get().history, entry], future: future.slice(0, -1) });
+    set({ ...apply(get(),operations), history: [...get().history, entry], future: future.slice(0, -1) });
     return operations;
   },
 
   resetHistory: () => set({ history: [], future: [] }),
 
   resetBoard: () => set({
+    tool:'select',settings:defaultSettings,ready:false,
     elements: new Map(), selectedId: null, selectedIds: [], cursors: new Map(),
     participants: [], history: [], future: [], isOwner: false,
     viewport: { x: 0, y: 0, scale: 1 },

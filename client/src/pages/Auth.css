@@ -1,0 +1,63 @@
+.auth-page {
+  display: grid;
+  padding: clamp(18px, 5vw, 72px);
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.auth-frame {
+  margin: auto;
+  width: min(100%, 1176px);
+  min-height: min(720px, 86dvh);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--surface);
+  border-radius: 28px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.auth-intro {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: start;
+  gap: 30px;
+  padding: clamp(32px, 4vw, 64px);
+  background: #8c7e74;
+  color: #fffdf8;
+}
+.auth-copy h2 {
+  font-size: clamp(34px, 3.75vw, 56px);
+  font-weight: 760;
+  letter-spacing: -.055em;
+  line-height: 1.12;
+}
+.auth-copy em { font-style: normal; }
+.auth-intro .brand, .auth-intro .brand svg { color: inherit; }
+.auth-copy p, .auth-heading p { max-width: 355px; color: var(--muted); line-height: 1.6; margin-top: 14px; }
+.auth-copy p { font-size: 16px; color: white; font-weight: 550; text-shadow: 0 1px 5px #40271b44; }
+.idea-sketch { width: 100%; max-height: 295px; overflow: visible; }
+.auth-form { display: flex; padding: clamp(30px, 4.5vw, 72px); }
+.auth-form form { margin: auto; width: min(100%, 380px); display: grid; gap: 22px; }
+.auth-heading { margin-bottom: 8px; }
+.auth-heading h1 { font-size: clamp(28px, 2.7vw, 40px); letter-spacing: -.045em; }
+.auth-heading p { margin-top: 8px; }
+.auth-form label { display: block; font-size: 13px; font-weight: 650; }
+.auth-form input { display: block; min-height: 50px; margin-top: 7px; padding-inline: 16px; font-size: 15px; font-weight: 450; }
+.password-field { position: relative; }
+.password-field input { padding-right: 50px; }
+.password-field button { position: absolute; right: 3px; top: 3px; color: var(--muted); }
+.auth-form .btn-primary { min-height: 50px; font-size: 15px; margin-top: 4px; }
+.auth-switch { text-align: center; color: var(--muted); }
+.auth-switch a { font-weight: 700; }
+@media (max-width: 800px) {
+  .auth-page { padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+  .auth-frame { display: block; max-width: 470px; min-height: 0; border-radius: 22px; }
+  .auth-intro { padding: 18px 24px; }
+  .idea-sketch, .auth-copy { display: none; }
+  .auth-form { padding: 25px clamp(18px, 6vw, 32px); }
+  .auth-form form { gap: 16px; }
+  .auth-form input { font-size: 16px; }
+  .auth-switch a { display: inline-flex; min-height: 44px; align-items: center; }
+}

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowLeft, Copy, Layers, Lock, Unlock } from 'lucide-react';
 import { getBoard, getBoardByInvite } from '../api/boards';
 import { getErrorMessage } from '../api/client';
 import { useAuthStore } from '../store/auth';
@@ -7,9 +8,8 @@ import { useBoardStore } from '../store/board';
 import { useSocket } from '../hooks/useSocket';
 import { useBoardSync } from '../hooks/useBoardSync';
 import { useHotkeys } from '../hooks/useHotkeys';
-import { useBoardClipboard } from '../hooks/useBoardClipboard';
 import { useImageInsertion } from '../hooks/useImageInsertion';
-import type { Point } from '../utils/drawing';
+import { useBoardClipboard } from '../hooks/useBoardClipboard';
 import { Whiteboard } from '../components/Whiteboard';
 import { Toolbar } from '../components/Toolbar';
 import { ParticipantsPanel } from '../components/ParticipantsPanel';
@@ -18,123 +18,331 @@ import { AdminLink } from '../components/AdminLink';
 import { BoardSettings } from '../components/BoardSettings';
 import { PropertiesPanel } from '../components/PropertiesPanel';
 import { toast } from '../components/Toasts';
-import type { Board as BoardType } from '../types';
+import { createCommit, editable, selection, state } from '../canvas/edit';
+import { Navigation, goToPage } from '../canvas/Navigation';
+import { cloneSelection } from '../utils/clipboard';
+import type { Board as BoardType, BoardElement } from '../types';
+import type { Point } from '../utils/drawing';
+import type { Rect } from '../workspace/settings';
+import './Board.css';
 
+const ExportDialog = lazy(() =>
+  import('../workspace/ExportDialog').then((m) => ({ default: m.ExportDialog }))
+);
 export default function Board() {
-  const { id, token } = useParams<{ id?: string; token?: string }>();
-  const [board, setBoard] = useState<BoardType | null>(null);
-  const [error, setError] = useState('');
-  const [showSettings, setShowSettings] = useState(false);
-  const user = useAuthStore((s) => s.user);
-  const pastePointer = useRef<Point | null>(null);
-  const insertImage = useImageInsertion(board?.id || '', user?.id || '', pastePointer, token);
-  const setViewport = useBoardStore((s) => s.setViewport);
-
+  const { id, token } = useParams();
+  const [board, setBoard] = useState<BoardType | null>(null),
+    [error, setError] = useState('');
+  const [settingsOpen, showSettings] = useState(false),
+    [exportArgs, showExport] = useState<{ selectionOnly?: boolean; area?: Rect } | null>(null);
+  const [areaMode, setAreaMode] = useState(false),
+    [page, setPage] = useState(0),
+    [menu, setMenu] = useState<Point | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null),
+    pointer = useRef<Point | null>(null);
+  const user = useAuthStore((s) => s.user),
+    userId = user?.id ?? '';
+  const insertImage = useImageInsertion(board?.id ?? '', userId, pointer, token);
   useSocket();
-  const { sendOperation, sendCursor } = useBoardSync(board?.id || '', token);
-
-  const duplicate = useBoardClipboard(board?.id || '', user?.id || '', pastePointer, sendOperation);
-  const selectedIds = useBoardStore(s => s.selectedIds);
-
-  const history = useBoardStore((s) => s.history);
-  const future = useBoardStore((s) => s.future);
-  const undo = useBoardStore((s) => s.undo);
-  const redo = useBoardStore((s) => s.redo);
-  const clearElements = useBoardStore((s) => s.clearElements);
-  const resetBoard = useBoardStore((s) => s.resetBoard);
-  const isOwner = useBoardStore((s) => s.isOwner);
-
+  const { sendOperation, sendCursor } = useBoardSync(board?.id ?? '', token);
+  const clipboard = useBoardClipboard(board?.id ?? '', userId, pointer, sendOperation);
+  const commit = useMemo(() => createCommit(userId, sendOperation), [userId, sendOperation]);
+  const canUndo = useBoardStore((s) => s.history.length > 0),
+    canRedo = useBoardStore((s) => s.future.length > 0);
+  const isOwner = useBoardStore((s) => s.isOwner),
+    theme = useBoardStore((s) => s.personal.theme);
+  const selectedIds = useBoardStore((s) => s.selectedIds);
+  const settings = useBoardStore((s) => s.settings);
   useEffect(() => {
-    return () => { resetBoard(); };
-  }, [resetBoard]);
-
-  useEffect(() => {
-    resetBoard();
-    // Явно сбрасываем viewport при входе на доску
-    setViewport({ x: 0, y: 0, scale: 1 });
+    let active = true;
+    state().resetBoard();
+    pointer.current = null;
     setBoard(null);
     setError('');
-
-    const load = async () => {
-      try {
-        const b = token ? await getBoardByInvite(token) : await getBoard(id!);
-        setBoard(b);
-      } catch (err) {
-        setError(getErrorMessage(err));
-      }
+    setPage(0);
+    showSettings(false);
+    showExport(null);
+    setMenu(null);
+    setAreaMode(false);
+    const load = token ? getBoardByInvite(token) : getBoard(id!);
+    void load
+      .then((data) => {
+        if (active) setBoard(data);
+      })
+      .catch((e) => {
+        if (active) setError(getErrorMessage(e));
+      });
+    return () => {
+      active = false;
+      state().resetBoard();
     };
-    void load();
-  }, [id, token, resetBoard, setViewport]);
-
-  const handleUndo = () => {
-    for (const operation of undo()) sendOperation(operation.type === 'remove' ? { ...operation, createdBy: user!.id } : operation);
+  }, [id, token]);
+  useEffect(() => {
+    if (userId) state().loadPersonal(userId);
+  }, [userId]);
+  useEffect(() => {
+    if (!menu) return;
+    const dismiss = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', key);
+    };
+  }, [menu]);
+  const travel = (index: number) => {
+    index = Math.max(0, Math.min(state().settings.pages - 1, index));
+    setPage(index);
+    goToPage(index);
   };
-
-  const handleRedo = () => {
-    for (const operation of redo()) sendOperation(operation.type === 'remove' ? { ...operation, createdBy: user!.id } : operation);
+  const replay = (redo: boolean) => {
+    const s = state();
+    if (!s.ready || s.connection !== 'connected') {
+      toast.error('Дождитесь подключения к доске');
+      return;
+    }
+    (redo ? s.redo() : s.undo()).forEach((op) =>
+      sendOperation(op.type === 'remove' ? { ...op, createdBy: userId } : op)
+    );
   };
-
-  const handleClear = () => {
-    if (!window.confirm('Очистить всю доску? Это действие нельзя отменить.')) return;
-    clearElements();
-    sendOperation({ type: 'clear', byUserId: user!.id });
-    toast.info('Доска очищена');
+  useHotkeys(
+    () => replay(false),
+    () => replay(true)
+  );
+  const clear = () => {
+    if (!state().isOwner || !confirm('Очистить доску? Действие можно отменить.')) return;
+    commit({ remove: [...state().elements.values()] });
   };
-
-  useHotkeys(handleUndo, handleRedo);
-
-  if (error) {
+  async function importBackup(file: File) {
+    try {
+      const { readBackup } = await import('../workspace/backup');
+      const backup = await readBackup(file);
+      if (!confirm('Добавить объекты из файла к текущей доске?')) return;
+      const add = cloneSelection(backup.elements, userId, { x: 0, y: 0 });
+      if (commit({ add, settings: state().isOwner ? backup.settings : undefined })) {
+        state().setTool('select');
+        state().setSelectedIds(add.map((el) => el.id));
+        toast.success('Копия доски импортирована');
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Не удалось прочитать файл');
+    }
+  }
+  if (error)
     return (
-      <div style={{ padding: 40, textAlign: 'center' }}>
-        <h2 style={{ color: '#c00', marginBottom: 16 }}>Ошибка</h2>
-        <p style={{ marginBottom: 16 }}>{error}</p>
-        <Link to="/" className="btn-secondary">← Вернуться к доскам</Link>
+      <main className="board-message">
+        <h1>Не удалось открыть доску</h1>
+        <p>{error}</p>
+        <Link to="/" className="btn-secondary">
+          К моим доскам
+        </Link>
+      </main>
+    );
+  if (!board || !user)
+    return (
+      <div className="board-message" role="status">
+        Загрузка доски…
       </div>
     );
-  }
-
-  if (!board || !user) {
-    return <div style={{ padding: 40, textAlign: 'center', color: '#888' }}>Загрузка доски...</div>;
-  }
-
+  const selected = selection(),
+    modifiables = selected.filter((el) => editable(el, userId));
+  const unlocked = modifiables.filter((el) => !el.locked);
+  const apply = (patch: Partial<BoardElement>) =>
+    commit({ update: unlocked.map((el) => ({ ...el, ...patch })) });
+  const close = (action: () => void) => {
+    setMenu(null);
+    action();
+  };
   return (
-    <div className="board-container">
-      <div className="board-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Link to="/" style={{ fontSize: 13, color: '#007bff', textDecoration: 'none' }}>← Мои доски</Link>
-          <span className="title">{board.title}</span>
-          {!isOwner && (
-            <span style={{ fontSize: 11, padding: '2px 8px', background: '#fff3cd', color: '#856404', borderRadius: 10 }}>Гость</span>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button className="btn-secondary" onClick={duplicate} disabled={!selectedIds.length} title="Ctrl/Cmd+D">Дублировать</button><ConnectionIndicator /><AdminLink /></div>
-      </div>
-
-      <Toolbar
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onClear={handleClear}
-        canUndo={history.length > 0}
-        canRedo={future.length > 0}
-        onOpenSettings={() => setShowSettings(true)}
-        onInsertImage={insertImage}
-      />
-
-      {showSettings && <BoardSettings onClose={() => setShowSettings(false)} />}
-
-      <div style={{ position: 'absolute', top: 70, left: 20, zIndex: 10 }}>
-        <ParticipantsPanel />
-      </div>
-
-      <PropertiesPanel sendOperation={sendOperation} />
-
+    <main className="board-container" data-theme={theme}>
       <Whiteboard
-        sendOperation={sendOperation}
+        userId={userId}
+        commit={commit}
         sendCursor={sendCursor}
-        userId={user.id}
-        userName={user.name}
-        onPointerPosition={(position) => { pastePointer.current = position; }}
+        onPointerPosition={(p) => {
+          pointer.current = p;
+        }}
+        onMenu={(at) => setMenu(at)}
+        selectingArea={areaMode}
+        onArea={(area) => {
+          setAreaMode(false);
+          showExport(area ? { area } : {});
+        }}
       />
-    </div>
+      <header className="board-topbar">
+        <div className="board-titlebar">
+          <Link to="/" className="icon-btn" aria-label="Мои доски" title="Мои доски">
+            <ArrowLeft size={18} />
+          </Link>
+          <span className="title" title={board.title}>
+            {board.title}
+          </span>
+        </div>
+        <div className="board-actions">
+          <button
+            className="btn-secondary board-duplicate"
+            aria-label="Дублировать"
+            title="Дублировать · Ctrl/Cmd+D"
+            disabled={!selectedIds.length}
+            onClick={clipboard.duplicate}
+          >
+            <Copy size={17} />
+          </button>
+          <ConnectionIndicator />
+          <ParticipantsPanel />
+          <AdminLink />
+        </div>
+      </header>
+      <Toolbar
+        onUndo={() => replay(false)}
+        onRedo={() => replay(true)}
+        onClear={clear}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onOpenSettings={() => showSettings(true)}
+        onInsertImage={insertImage}
+        onExport={() => showExport({})}
+        onImport={importBackup}
+      />
+      <PropertiesPanel userId={userId} commit={commit} />
+      <Navigation page={Math.min(settings.pages - 1, page)} onPage={travel} />
+      {menu && (
+        <div
+          ref={menuRef}
+          className="board-context"
+          role="menu"
+          aria-label="Действия с объектами"
+          style={{
+            left: Math.max(8, Math.min(menu.x, innerWidth - 222)),
+            top: Math.max(8, Math.min(menu.y, innerHeight - Math.min(530, innerHeight * 0.72) - 8)),
+          }}
+        >
+          <button
+            role="menuitem"
+            disabled={!selected.length}
+            onClick={() => close(() => void clipboard.copySelection())}
+          >
+            Копировать
+          </button>
+          <button role="menuitem" onClick={() => close(() => void clipboard.pasteSelection(menu))}>
+            Вставить
+          </button>
+          <button
+            role="menuitem"
+            disabled={!selected.length}
+            onClick={() => close(clipboard.duplicate)}
+          >
+            Дублировать
+          </button>
+          <button
+            role="menuitem"
+            disabled={unlocked.length < 2}
+            onClick={() => close(() => apply({ groupId: crypto.randomUUID() }))}
+          >
+            Группировать
+          </button>
+          <button
+            role="menuitem"
+            disabled={!unlocked.some((e) => e.groupId)}
+            onClick={() => close(() => apply({ groupId: '' }))}
+          >
+            Разгруппировать
+          </button>
+          <button
+            role="menuitem"
+            disabled={!modifiables.length}
+            onClick={() =>
+              close(() =>
+                commit({
+                  update: modifiables.map((el) => ({
+                    ...el,
+                    locked: !modifiables.every((e) => e.locked),
+                  })),
+                })
+              )
+            }
+          >
+            {modifiables.length && modifiables.every((el) => el.locked) ? (
+              <>
+                <Unlock size={15} />
+                Разблокировать
+              </>
+            ) : (
+              <>
+                <Lock size={15} />
+                Заблокировать
+              </>
+            )}
+          </button>
+          {(
+            [
+              ['На передний план', () => 1],
+              ['Выше', (z: number) => Math.max(1, z - 0.25)],
+              ['Ниже', (z: number) => Math.min(10, z + 0.25)],
+              ['На задний план', () => 10],
+            ] as const
+          ).map(([label, layer]) => (
+            <button
+              role="menuitem"
+              key={label}
+              disabled={!unlocked.length}
+              onClick={() =>
+                close(() =>
+                  commit({
+                    update: unlocked.map((el) => ({ ...el, zIndex: layer(el.zIndex ?? 5) })),
+                  })
+                )
+              }
+            >
+              <Layers size={15} />
+              {label}
+            </button>
+          ))}
+          <button
+            role="menuitem"
+            disabled={!selected.length}
+            onClick={() => close(() => showExport({ selectionOnly: true }))}
+          >
+            Скачать выделенное
+          </button>
+          <button
+            role="menuitem"
+            disabled={!unlocked.length}
+            onClick={() => close(() => commit({ remove: unlocked }))}
+          >
+            Удалить
+          </button>
+        </div>
+      )}
+      {settingsOpen && (
+        <BoardSettings
+          page={page}
+          onClose={() => showSettings(false)}
+          onSave={(settings) => {
+            commit({ settings });
+          }}
+          onPage={travel}
+        />
+      )}
+      {exportArgs && (
+        <Suspense fallback={<div className="canvas-hint">Открываем экспорт…</div>}>
+          <ExportDialog
+            title={board.title}
+            page={page}
+            {...exportArgs}
+            onClose={() => showExport(null)}
+            selectArea={() => {
+              showExport(null);
+              setAreaMode(true);
+            }}
+          />
+        </Suspense>
+      )}
+    </main>
   );
 }

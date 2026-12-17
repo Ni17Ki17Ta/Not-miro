@@ -1,0 +1,60 @@
+.dashboard { flex: 1; overflow: auto; padding: 18px clamp(16px, 5vw, 72px) 48px; }
+.dashboard-wrap { width: min(100%, 1190px); margin-inline: auto; }
+.dashboard-header, .dashboard-account, .create-board-form, .card-actions, .studio { display: flex; align-items: center; }
+.dashboard-header, .studio { justify-content: space-between; gap: 20px; }
+.dashboard-header { margin-bottom: 24px; }
+.dashboard-account { gap: 10px; min-width: 0; }
+.dashboard-account > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 24vw; margin-right: 8px; }
+.dashboard-account .admin-link { white-space: nowrap; }
+.studio {
+  position: relative; border-radius: 24px; background: #928378;
+  padding: clamp(24px, 4vw, 52px); min-height: 225px; margin-bottom: clamp(22px, 3vw, 36px);
+}
+.studio-copy { flex: 1; }
+.studio h1 { font-size: clamp(32px, 3.8vw, 54px); color: #fffdfb; letter-spacing: -.05em; }
+.studio .idea-sketch { width: 36%; max-height: 220px; margin-block: -28px; }
+.create-board-form {
+  margin-top: 24px; padding: 5px; background: var(--surface);
+  max-width: 520px; gap: 6px; border-radius: 16px;
+}
+.create-board-form:focus-within { outline: 2px solid #fff9; outline-offset: 3px; }
+.create-board-form input { box-shadow: none; outline: none; border: 0; padding: 0 10px; flex: 1; }
+.create-board-form button:disabled { opacity: 1; color: #fbfaf6; background: #777c5b; }
+.boards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 318px), 1fr)); gap: 20px; }
+.board-card {
+  min-width: 0; background: var(--surface); border-radius: var(--radius-card);
+  border: 1px solid var(--line); transition: var(--transition);
+}
+.board-card:hover { box-shadow: var(--shadow); border-color: #bfb4ab; }
+.board-card-link { display: block; position: relative; padding: 22px; color: var(--ink); border-radius: var(--radius-card); }
+.board-card-link > svg { position: absolute; right: 24px; top: 24px; color: var(--muted); transition: var(--transition); }
+.board-card-link:hover > svg { transform: translate(2px,-2px); color: var(--accent); }
+.card-cover { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 15px; background: var(--sage); }
+.board-card:nth-child(3n + 2) .card-cover { background: var(--rose); }
+.board-card:nth-child(3n) .card-cover { background: #e9dcc4; }
+.board-card h2 { font-size: 21px; margin: 20px 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-card p { color: var(--muted); font-size: 13px; }
+.card-actions { padding: 9px 14px; border-top: 1px solid var(--sand); color: var(--muted); justify-content: space-between; }
+.invite-button { padding-inline: 8px; min-height: 44px; margin-right: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--accent); font-weight: 700; font-size: 13px; }
+.card-actions .remove-board:hover { background-color: #fae9e5; color: var(--warning); }
+.empty-state { text-align: center; padding: 60px 10px; color: var(--muted); }
+.empty-state h2 { margin: 16px 0 8px; color: var(--ink); }
+.dashboard-confirm { width: min(430px, calc(100vw - 32px)); padding: clamp(18px, 3vw, 28px); }
+.dashboard-confirm form { display: grid; gap: 20px; overflow-wrap: anywhere; }
+.dashboard-confirm form div { display: flex; justify-content: end; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 650px) {
+  .dashboard { padding-top: max(14px, env(safe-area-inset-top)); }
+  .dashboard-header { gap: 6px; margin-bottom: 15px; }
+  .dashboard-header .brand { font-size: 20px; gap: 6px; }
+  .dashboard-account { gap: 4px; }
+  .dashboard-account > span, .dashboard-account .admin-link span { display: none; }
+  .dashboard-account .admin-link { padding: 0; width: 44px; }
+  .studio { display: block; min-height: 0; padding: 24px 14px 14px; }
+  .studio .idea-sketch { display: none; }
+  .studio h1 { margin-left: 5px; }
+  .create-board-form { margin-top: 16px; }
+  .create-board-form input { font-size: 16px; padding: 0 6px; }
+  .create-board-form .btn-primary { padding-inline: 12px; }
+  .create-board-form svg { display: none; }
+  .card-actions { padding-inline: 8px; }
+}

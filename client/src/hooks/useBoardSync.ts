@@ -1,4 +1,5 @@
-import { useEffect, useCallback } from 'react';
+import {defaultSettings,type WorkspaceSettings} from '../workspace/settings';
+import { useEffect, useCallback, useRef } from 'react';
 import { useBoardStore } from '../store/board';
 import { getSocket } from '../socket/client';
 import type { BoardElement, Operation } from '../types';
@@ -12,6 +13,7 @@ interface JoinAck {
 }
 
 export function useBoardSync(boardId: string, inviteToken?: string) {
+  const queue=useRef<Operation[]>([]);
   const navigate = useNavigate();
   const applyRemoteOperation = useBoardStore((s) => s.applyRemoteOperation);
   const setElements = useBoardStore((s) => s.setElements);
@@ -23,6 +25,7 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
   const removeCursor = useBoardStore((s) => s.removeCursor);
 
   useEffect(() => {
+    if (!boardId) return;
     const socket = getSocket();
     const onDeleted = (data: { boardId: string }) => {
       if (data.boardId !== boardId) return;
@@ -32,16 +35,18 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
     socket.on('board-deleted', onDeleted);
 
     const doJoin = () => {
+      useBoardStore.setState({ready:false});
       socket.emit('join-board', { boardId, inviteToken }, (ack: JoinAck) => {
         if (!ack?.ok) {
-          console.error('[sync] join failed:', ack?.error);
+          toast.error('Не удалось подключиться к доске');
         }
       });
     };
 
-    const onBoardState = (data: { elements: BoardElement[]; isOwner: boolean }) => {
+    const onBoardState = (data: { elements: BoardElement[]; isOwner: boolean;settings?:WorkspaceSettings }) => {
       setElements(data.elements || []);
       setIsOwner(!!data.isOwner);
+      useBoardStore.setState({settings:data.settings??defaultSettings,ready:true});
     };
 
     const onOperation = (op: Operation) => {
@@ -71,8 +76,12 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
       setCursor(c);
     };
 
+    const rejected=(error:{code:string;message:string})=>{if(error.code==='OP_REJECTED'){useBoardStore.getState().resetHistory();toast.error(error.message);}};
+    socket.on('error-msg',rejected);
     socket.on('board-state', onBoardState);
+    const onBatch=(ops:Operation[])=>useBoardStore.getState().applyOperations(ops);
     socket.on('board-operation', onOperation);
+    socket.on('board-batch',onBatch);
     socket.on('participants', onParticipants);
     socket.on('user-joined', onUserJoined);
     socket.on('user-left', onUserLeft);
@@ -91,8 +100,11 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
 
     return () => {
       socket.off('board-deleted', onDeleted);
+      socket.off('error-msg',rejected);
       socket.off('board-state', onBoardState);
       socket.off('board-operation', onOperation);
+      socket.off('board-batch',onBatch);
+      queue.current=[];
       socket.off('participants', onParticipants);
       socket.off('user-joined', onUserJoined);
       socket.off('user-left', onUserLeft);
@@ -115,13 +127,29 @@ export function useBoardSync(boardId: string, inviteToken?: string) {
     removeCursor,
   ]);
 
-  const sendOperation = useCallback((op: Operation) => {
-    const socket = getSocket();
-    if (socket.connected) {
-      socket.emit('board-operation', op);
-    }
-  }, []);
-
+  const sendOperation = useCallback((op:Operation)=>{
+    const socket=getSocket();
+    if(!socket.connected)return;
+    queue.current.push(op);
+    if(queue.current.length!==1)return;
+    queueMicrotask(()=>{
+      const pending=queue.current;queue.current=[];
+      if(!socket.connected||!pending.length)return;
+      let chunk:Operation[]=[], bytes=0;
+      const encoder=new TextEncoder();
+      const flush=()=>{
+        if(chunk.length===1)socket.emit('board-operation',chunk[0]);
+        else if(chunk.length)socket.emit('board-batch',chunk);
+        chunk=[];bytes=0;
+      };
+      for(const item of pending){
+        const length=encoder.encode(JSON.stringify(item)).length+1;
+        if(bytes+length>2_900_000||chunk.length>=300)flush();
+        chunk.push(item);bytes+=length;
+      }
+      flush();
+    });
+  },[]);
   const sendCursor = useCallback((x: number, y: number) => {
     const socket = getSocket();
     if (socket.connected) {

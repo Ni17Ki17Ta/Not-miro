@@ -1,789 +1,846 @@
-import { exportBoardPNG } from '../utils/export';
-import { toast } from './Toasts';
-import { useRef, useState, useEffect, useMemo } from 'react';
-import { Stage, Layer, Line, Rect, Ellipse, Text, Group, Image as KonvaImage, Transformer } from 'react-konva';
-import type Konva from 'konva';
+import { useEffect, useRef, useState } from 'react';
 import { useBoardStore } from '../store/board';
-import type { BoardElement, ElementType, Operation } from '../types';
-import { dragBounds, elementBounds, elementOrigin, elementSize, getWavyPoints, smoothStroke, translateElement, type Point } from '../utils/drawing';
-import { isEditableTarget } from '../utils/dom';
+import type { BoardElement as El } from '../types';
+import { bounds, fillRegion } from '../drawing';
+import { dragBounds, type Point } from '../utils/drawing';
+import { drawBackground } from '../workspace/background';
+import type { Rect, View } from '../workspace/settings';
+import { toast } from './Toasts';
+import {
+  align,
+  editable,
+  erase,
+  overlaps,
+  selection,
+  state,
+  union,
+  type Commit,
+} from '../canvas/edit';
+import { disposeImages, drawObjects, order, pick, screen, world, zoomAt } from '../canvas/render';
+import {
+  angle,
+  baseElement,
+  distance,
+  handles,
+  polar,
+  snap,
+  stretch,
+  sweep,
+  transform,
+} from '../canvas/transform';
 
-interface WhiteboardProps {
-  sendOperation: (op: Operation) => void;
-  sendCursor: (x: number, y: number) => void;
+type Gesture =
+  | { kind: 'pan'; start: Point; view: View }
+  | { kind: 'box' | 'area' | 'text'; start: Point; end: Point }
+  | { kind: 'erase'; points: Point[] }
+  | { kind: 'draw'; start: Point; element: El }
+  | { kind: 'move'; start: Point; items: El[]; preview: El[]; guides: { gx?: number; gy?: number } }
+  | { kind: 'handle'; start: Point; item: El; handle: string; preview: El };
+type Pattern = { el: El; step: number; hover?: Point; shift?: boolean };
+interface Props {
   userId: string;
-  userName: string;
-  onPointerPosition?: (position: Point) => void;
+  commit: Commit;
+  sendCursor: (x: number, y: number) => void;
+  onPointerPosition: (p: Point) => void;
+  onMenu: (p: Point) => void;
+  selectingArea: boolean;
+  onArea: (rect?: Rect) => void;
 }
-
-function StrokeShape({ el, commonProps }: { el: BoardElement; commonProps: any }) {
-  const points = useMemo(() => {
-    const base = el.type === 'pen' ? smoothStroke(el.points || []) : el.points || [];
-    return el.lineStyle === 'wavy' && el.type !== 'polyline' ? getWavyPoints(base) : base;
-  }, [el.points, el.type, el.lineStyle]);
-  return <Line {...commonProps} points={points} stroke={el.color} strokeWidth={el.strokeWidth}
-    lineCap="round" lineJoin="round" tension={0}
-    dash={el.lineStyle === 'dashed' ? [10, 6] : el.lineStyle === 'dotted' ? [2, 6] : undefined} />;
-}
-
-function KonvaImageElement({ el, commonProps }: { el: BoardElement; commonProps: any }) {
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
-  useEffect(() => {
-    if (!el.imageUrl) return;
-    const img = new window.Image();
-    img.src = el.imageUrl;
-    img.onload = () => setImage(img);
-  }, [el.imageUrl]);
-  if (!image) return null;
-  return <KonvaImage {...commonProps} image={image} width={el.width} height={el.height} />;
-}
-
-// Треугольник
-function TriangleShape({ el, commonProps }: { el: BoardElement; commonProps: any }) {
-  const w = el.width || 0;
-  const h = el.height || 0;
-  return (
-    <Line
-      {...commonProps}
-      points={[w / 2, 0, w, h, 0, h]}
-      closed
-      stroke={el.color}
-      strokeWidth={el.strokeWidth}
-      fill={el.fill || 'transparent'}
-      dash={el.lineStyle === 'dashed' ? [10, 6] : el.lineStyle === 'dotted' ? [2, 6] : undefined}
-    />
-  );
-}
-
-// Ромб
-function DiamondShape({ el, commonProps }: { el: BoardElement; commonProps: any }) {
-  const w = el.width || 0;
-  const h = el.height || 0;
-  return (
-    <Line
-      {...commonProps}
-      points={[w / 2, 0, w, h / 2, w / 2, h, 0, h / 2]}
-      closed
-      stroke={el.color}
-      strokeWidth={el.strokeWidth}
-      fill={el.fill || 'transparent'}
-      dash={el.lineStyle === 'dashed' ? [10, 6] : el.lineStyle === 'dotted' ? [2, 6] : undefined}
-    />
-  );
-}
-
-// Звезда (5 лучей)
-function StarShape({ el, commonProps }: { el: BoardElement; commonProps: any }) {
-  const w = el.width || 0;
-  const h = el.height || 0;
-  const cx = w / 2;
-  const cy = h / 2;
-  const outerR = Math.min(w, h) / 2;
-  const innerR = outerR / 2.5;
-  const pts: number[] = [];
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const angle = (Math.PI / 5) * i - Math.PI / 2;
-    pts.push(cx + r * Math.cos(angle), cy + r * Math.sin(angle));
+const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const compassPrompts = [
+  'Укажите центр',
+  'Укажите радиус',
+  'Укажите начало дуги',
+  'Укажите конец дуги',
+];
+export function Whiteboard({
+  userId,
+  commit,
+  sendCursor,
+  onPointerPosition,
+  onMenu,
+  selectingArea,
+  onArea,
+}: Props) {
+  const surface = useRef<HTMLCanvasElement>(null);
+  const tool = useBoardStore((s) => s.tool),
+    shape = useBoardStore((s) => s.options.shape);
+  const [hint, setHint] = useState('');
+  const [text, setText] = useState<El | null>(null);
+  const gesture = useRef<Gesture | null>(null),
+    pattern = useRef<Pattern | null>(null);
+  const hover = useRef<Point | null>(null),
+    fingers = useRef(new Map<number, Point>());
+  const pinch = useRef<{ distance: number; view: View; center: Point } | null>(null);
+  const activePointer = useRef<number>(),
+    penPointer = useRef<number>();
+  const suppress = useRef(false),
+    space = useRef(false),
+    hold = useRef<ReturnType<typeof setTimeout>>();
+  const pointerStart = useRef<Point>(),
+    lastTap = useRef<{ at: number; p: Point; id?: string }>(),
+    lastCursor = useRef(0);
+  const frame = useRef(0),
+    cached = useRef<{ source: Map<string, El>; items: El[] }>();
+  const items = () => {
+    const source = state().elements;
+    if (cached.current?.source !== source) cached.current = { source, items: order(source) };
+    return cached.current.items;
+  };
+  function render() {
+    frame.current = 0;
+    const canvas = surface.current;
+    if (!canvas) return;
+    const { clientWidth: w, clientHeight: h } = canvas;
+    const ratio = Math.min(2, devicePixelRatio || 1);
+    const width = Math.round(w * ratio),
+      height = Math.round(h * ratio);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const ctx = canvas.getContext('2d')!,
+      s = state(),
+      v = s.viewport,
+      g = gesture.current;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    drawBackground(ctx, v, w, h, s.settings, { theme: s.personal.theme });
+    let objects = items();
+    const moving = g?.kind === 'move' ? g.preview : g?.kind === 'handle' ? [g.preview] : [];
+    if (moving.length) {
+      const replacements = new Map(moving.map((e) => [e.id, e]));
+      objects = objects.map((e) => replacements.get(e.id) ?? e);
+    }
+    drawObjects(ctx, text ? objects.filter((e) => e.id !== text.id) : objects, v, w, h, refresh);
+    if (g?.kind === 'draw') drawObjects(ctx, [g.element], v, w, h, refresh);
+    const staged = pattern.current;
+    if (staged) {
+      const el = previewPattern(staged);
+      drawObjects(ctx, [el], v, w, h, refresh);
+      if (el.type === 'compass') {
+        const center = screen(el, v),
+          a = screen(polar(el, el.radius ?? 0, el.startAngle ?? 0), v);
+        ctx.strokeStyle = '#747a5b';
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(center.x, center.y);
+        ctx.lineTo(a.x, a.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#504b43';
+        ctx.font = '13px sans-serif';
+        ctx.fillText(
+          'r ' + Math.round(el.radius ?? 0) + ' · ' + Math.round(el.sweepAngle ?? 360) + '°',
+          center.x + 10,
+          center.y - 10
+        );
+      }
+    }
+    const selected = s.selectedIds.length
+      ? objects.filter((e) => s.selectedIds.includes(e.id))
+      : [];
+    if (selected.length) {
+      const box = union(selected.map(bounds)),
+        p = screen(box, v);
+      ctx.strokeStyle = '#677850';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(p.x - 2, p.y - 2, box.width * v.scale + 4, box.height * v.scale + 4);
+      ctx.setLineDash([]);
+      if (selected.every((e) => editable(e, userId)))
+        for (const point of Object.values(handles(selected, v.scale))) {
+          const a = screen(point, v);
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, 5, 0, Math.PI * 2);
+          ctx.fillStyle = '#fffdf8';
+          ctx.fill();
+          ctx.stroke();
+        }
+    }
+    if (g && (g.kind === 'box' || g.kind === 'area' || g.kind === 'text')) {
+      const b = dragBounds(screen(g.start, v), screen(g.end, v));
+      ctx.fillStyle = '#7d8d6130';
+      ctx.fillRect(b.x, b.y, b.width, b.height);
+      ctx.strokeStyle = '#677850';
+      ctx.strokeRect(b.x, b.y, b.width, b.height);
+    }
+    if (g?.kind === 'move') {
+      ctx.strokeStyle = '#a75570';
+      ctx.beginPath();
+      if (g.guides.gx !== undefined) {
+        const x = g.guides.gx * v.scale + v.x;
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+      }
+      if (g.guides.gy !== undefined) {
+        const y = g.guides.gy * v.scale + v.y;
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      ctx.stroke();
+    }
+    if (s.tool === 'eraser' && hover.current && !suppress.current) {
+      if (g?.kind === 'erase' && g.points.length > 1) {
+        ctx.beginPath();
+        g.points.forEach((p, i) => {
+          const a = screen(p, v);
+          if (i === 0) ctx.moveTo(a.x, a.y);
+          else ctx.lineTo(a.x, a.y);
+        });
+        ctx.strokeStyle = '#8c8d8050';
+        ctx.lineWidth = s.strokeWidth * v.scale;
+        ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(hover.current.x, hover.current.y, (s.strokeWidth * v.scale) / 2, 0, Math.PI * 2);
+      ctx.strokeStyle = '#171715';
+      ctx.stroke();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (s.personal.cursors)
+      for (const cursor of s.cursors.values()) {
+        const p = screen(cursor, v);
+        ctx.fillStyle = cursor.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + 5, p.y + 16);
+        ctx.lineTo(p.x + 8, p.y + 9);
+        ctx.lineTo(p.x + 15, p.y + 8);
+        ctx.closePath();
+        ctx.fill();
+        if (s.personal.names) {
+          ctx.font = '12px sans-serif';
+          ctx.fillText(cursor.userName, p.x + 12, p.y + 24);
+        }
+      }
   }
-  return (
-    <Line
-      {...commonProps}
-      points={pts}
-      closed
-      stroke={el.color}
-      strokeWidth={el.strokeWidth}
-      fill={el.fill || 'transparent'}
-      dash={el.lineStyle === 'dashed' ? [10, 6] : el.lineStyle === 'dotted' ? [2, 6] : undefined}
-    />
-  );
-}
-
-export function Whiteboard({ sendOperation, sendCursor, userId, onPointerPosition }: WhiteboardProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<Konva.Group>(null);
-  const stageRef = useRef<Konva.Stage>(null);
-  const trRef = useRef<Konva.Transformer>(null);
-
-  const [size, setSize] = useState({ width: 800, height: 600 });
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [draftElement, setDraftElement] = useState<BoardElement | null>(null);
-  const [isPanning, setIsPanning] = useState(false);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const lastPanPos = useRef<{ x: number; y: number } | null>(null);
-  const drawStart = useRef<Point | null>(null);
-  const polyline = useRef<BoardElement | null>(null);
-  const [polylinePointer, setPolylinePointer] = useState<Point | null>(null);
-  const groupDrag = useRef<{ anchor: string; origin: Point; elements: BoardElement[]; nodes: Map<string, Konva.Node> } | null>(null);
-
-  // Групповое выделение
-  const [selectionBox, setSelectionBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
-  const selectionStart = useRef<{ x: number; y: number } | null>(null);
-
-  const [textInput, setTextInput] = useState<{ x: number; y: number; width: number; height: number; text: string } | null>(null);
-  const textInputRef = useRef<HTMLTextAreaElement>(null);
-
-  const elementsMap = useBoardStore((s) => s.elements);
-  const tool = useBoardStore((s) => s.tool);
-  const color = useBoardStore((s) => s.color);
-  const fillColor = useBoardStore((s) => s.fillColor);
-  const strokeWidth = useBoardStore((s) => s.strokeWidth);
-  const lineStyle = useBoardStore((s) => s.lineStyle);
-  const fontSize = useBoardStore((s) => s.fontSize);
-  const fontFamily = useBoardStore((s) => s.fontFamily);
-  const selectedId = useBoardStore((s) => s.selectedId);
-  const selectedIds = useBoardStore((s) => s.selectedIds);
-  const setSelected = useBoardStore((s) => s.setSelected);
-  const setSelectedIds = useBoardStore((s) => s.setSelectedIds);
-  const addElement = useBoardStore((s) => s.addElement);
-  const updateElement = useBoardStore((s) => s.updateElement);
-  const removeElement = useBoardStore((s) => s.removeElement);
-  const pushHistory = useBoardStore((s) => s.pushHistory);
-  const cursors = useBoardStore((s) => s.cursors);
-  const background = useBoardStore((s) => s.background);
-  const viewport = useBoardStore((s) => s.viewport);
-  const setViewport = useBoardStore((s) => s.setViewport);
-  const isOwner = useBoardStore((s) => s.isOwner);
-
-  // zIndex: 1 — сверху, 10 — снизу.
-  // При равных zIndex новее сверху (по updatedAt по убыванию).
-  // Konva рисует по порядку — значит, первыми идут те, кто "снизу".
-  const elements = Array.from(elementsMap.values()).sort((a, b) => {
-    const za = a.zIndex ?? 5;
-    const zb = b.zIndex ?? 5;
-    if (za !== zb) return zb - za; // 10 первым (снизу), 1 последним (сверху)
-    return a.updatedAt - b.updatedAt; // старые первыми (снизу), новые последними (сверху)
-  });
-
+  function refresh() {
+    if (!frame.current) frame.current = requestAnimationFrame(render);
+  }
   useEffect(() => {
-    const update = () => {
-      if (containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        setSize({ width: rect.width, height: rect.height });
+    const canvas = surface.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(refresh);
+    observer.observe(canvas);
+    const stop = useBoardStore.subscribe(refresh);
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change', refresh);
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const p = position(e),
+        s = state(),
+        delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      s.setViewport((v) =>
+        zoomAt(
+          v,
+          p,
+          Math.max(
+            0.1,
+            v.scale *
+              Math.exp(-Math.max(-180, Math.min(180, delta)) * 0.002 * s.personal.zoomSensitivity)
+          )
+        )
+      );
+    };
+    canvas.addEventListener('wheel', wheel, { passive: false });
+    refresh();
+    return () => {
+      stop();
+      observer.disconnect();
+      media.removeEventListener('change', refresh);
+      canvas.removeEventListener('wheel', wheel);
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, [text?.id, userId]);
+  useEffect(
+    () => () => {
+      clearTimeout(hold.current);
+      disposeImages();
+    },
+    []
+  );
+  useEffect(() => {
+    pattern.current = null;
+    gesture.current = null;
+    setHint(
+      tool === 'compass'
+        ? compassPrompts[0]
+        : tool === 'shape' && ['polyline', 'curve'].includes(shape)
+          ? 'Укажите первую точку'
+          : ''
+    );
+    refresh();
+  }, [tool, shape]);
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (document.activeElement !== surface.current) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        space.current = true;
+      }
+      if (e.key === 'Escape') {
+        if (selectingArea) onArea();
+        gesture.current = null;
+        pattern.current = null;
+        state().setSelected(null);
+        setHint(tool === 'compass' ? compassPrompts[0] : '');
+        refresh();
+      }
+      if (e.key === 'Enter' && pattern.current) {
+        e.preventDefault();
+        finishPattern();
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        commit({ remove: selection().filter((item) => !item.locked) });
       }
     };
-    update();
-    window.addEventListener('resize', update);
-    const obs = new ResizeObserver(update);
-    if (containerRef.current) obs.observe(containerRef.current);
-    return () => { window.removeEventListener('resize', update); obs.disconnect(); };
-  }, []);
-
-  useEffect(() => {
-    if (textInput && textInputRef.current) setTimeout(() => textInputRef.current?.focus(), 50);
-  }, [textInput]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return;
-      if (polyline.current && e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        polyline.current = null;
-        setDraftElement(null);
-        setPolylinePointer(null);
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'Space') space.current = false;
+    };
+    const blur = () => {
+      space.current = false;
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  });
+  const position = (e: { clientX: number; clientY: number }) => {
+    const rect = surface.current!.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+  function previewPattern(p: Pattern) {
+    const el = p.el,
+      q = p.hover;
+    if (!q) return el;
+    if (el.type !== 'compass') return { ...el, points: [...el.points!, q.x - el.x, q.y - el.y] };
+    return p.step === 1
+      ? { ...el, radius: Math.max(1, distance(el, q)) }
+      : p.step === 2
+        ? { ...el, startAngle: angle(el, q, p.shift) }
+        : { ...el, sweepAngle: sweep(el.startAngle ?? 0, angle(el, q, p.shift)) };
+  }
+  function finishPattern() {
+    const el = pattern.current?.el;
+    if (
+      el &&
+      ((el.type === 'compass' && pattern.current!.step >= 2) || (el.points?.length ?? 0) >= 4) &&
+      commit({ add: [el] })
+    ) {
+      state().setTool('select');
+      state().setSelected(el.id);
+    }
+    pattern.current = null;
+    setHint('');
+    refresh();
+  }
+  function stagePattern(p: Point, shift: boolean) {
+    const s = state(),
+      current = pattern.current;
+    if (s.tool === 'compass') {
+      if (!current) {
+        pattern.current = {
+          el: {
+            ...baseElement(p, userId, 'compass'),
+            radius: 1,
+            startAngle: 0,
+            sweepAngle: 360,
+            showCenter: true,
+          },
+          step: 1,
+        };
+        setHint(compassPrompts[1]);
         return;
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0 && !textInput) {
-        const target = e.target as HTMLElement;
-        if (isEditableTarget(target)) return;
-        const removed: BoardElement[] = [];
-        for (const sid of selectedIds) {
-          const el = elementsMap.get(sid);
-          if (!el || (!isOwner && el.createdBy !== userId)) continue;
-          removeElement(sid);
-          removed.push(el);
-          sendOperation({ type: 'remove', elementId: sid, createdBy: userId });
-        }
-        if (removed.length) pushHistory({ type: 'remove', element: removed[0], elements: removed });
-        setSelected(null);
+      const el = { ...current.el };
+      current.el = el;
+      current.hover = undefined;
+      if (current.step === 1) {
+        el.radius = Math.max(1, distance(el, p));
+        current.step = 2;
+        setHint(compassPrompts[2] + ' или «Готово» для окружности');
+      } else if (current.step === 2) {
+        el.startAngle = angle(el, p, shift);
+        current.step = 3;
+        setHint(compassPrompts[3]);
+      } else {
+        el.sweepAngle = sweep(el.startAngle ?? 0, angle(el, p, shift));
+        finishPattern();
       }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [selectedIds, elementsMap, userId, isOwner, removeElement, pushHistory, sendOperation, setSelected, textInput]);
-
-  useEffect(() => {
-    polyline.current = null;
-    setDraftElement(null);
-    setPolylinePointer(null);
-    setIsDrawing(false);
-    drawStart.current = null;
-  }, [tool]);
-
-  useEffect(() => {
-    if (trRef.current && stageRef.current && selectedId && selectedIds.length === 1 && tool === 'select') {
-      const node = stageRef.current.findOne('#' + selectedId);
-      if (node) { trRef.current.nodes([node]); trRef.current.getLayer()?.batchDraw(); }
-      else trRef.current.nodes([]);
-    } else if (trRef.current) trRef.current.nodes([]);
-  }, [selectedId, elements, tool]);
-
-  const getPointerPosFromEvent = (evt: MouseEvent | TouchEvent): { x: number; y: number } | null => {
-    const container = containerRef.current;
-    if (!container) return null;
-    const rect = container.getBoundingClientRect();
-    let clientX = 0, clientY = 0;
-    if ('touches' in evt && evt.touches.length > 0) {
-      clientX = evt.touches[0].clientX; clientY = evt.touches[0].clientY;
-    } else if ('changedTouches' in evt && evt.changedTouches.length > 0) {
-      clientX = evt.changedTouches[0].clientX; clientY = evt.changedTouches[0].clientY;
-    } else if ('clientX' in evt) {
-      clientX = (evt as MouseEvent).clientX; clientY = (evt as MouseEvent).clientY;
-    } else { return null; }
-    const localX = clientX - rect.left;
-    const localY = clientY - rect.top;
-    onPointerPosition?.({ x: localX, y: localY });
-    return {
-      x: (localX - viewport.x) / viewport.scale,
-      y: (localY - viewport.y) / viewport.scale,
-    };
-  };
-
-  const finishPolyline = () => {
-    const element = polyline.current;
-    if (element && (element.points?.length ?? 0) >= 4) {
-      addElement(element);
-      pushHistory({ type: 'add', element });
-      sendOperation({ type: 'add', element });
+    } else if (!current) {
+      pattern.current = {
+        el: { ...baseElement(p, userId, 'polyline'), shape: s.options.shape, points: [0, 0] },
+        step: 1,
+      };
+      setHint('Добавляйте точки · двойное нажатие или Enter — завершить');
+    } else {
+      const points = current.el.points!,
+        last = { x: current.el.x + points.at(-2)!, y: current.el.y + points.at(-1)! };
+      if (distance(last, p) > 0.5 / s.viewport.scale)
+        current.el = { ...current.el, points: [...points, p.x - current.el.x, p.y - current.el.y] };
     }
-    polyline.current = null;
-    setDraftElement(null);
-    setPolylinePointer(null);
-  };
-
-  const handleMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    if (e.evt.button === 2) return;
-    if (tool === 'hand' || e.evt.button === 1 || e.evt.getModifierState?.(' ')) {
-      setIsPanning(true);
-      lastPanPos.current = { x: e.evt.clientX, y: e.evt.clientY };
-      return;
-    }
-
-    if (tool === 'select') {
-      // Клик на пустом месте — начинаем групповое выделение
-      if (e.target === e.target.getStage()) {
-        setSelected(null);
-        const pos = getPointerPosFromEvent(e.evt as any);
-        if (pos) {
-          selectionStart.current = pos;
-          setSelectionBox({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y });
-        }
-      }
-      return;
-    }
-
-    const pos = getPointerPosFromEvent(e.evt as any);
-    if (!pos) return;
-
-    if (tool === 'image') return;
-    if (tool === 'polyline') {
-      // The first click of a double click adds the final vertex; the second only finishes.
-      if (e.evt.detail >= 2 && polyline.current) { finishPolyline(); return; }
-      const current = polyline.current;
-      const points = current?.points || [];
-      if (points.length && Math.hypot(pos.x - points[points.length - 2], pos.y - points[points.length - 1]) < 0.5) return;
-      const next: BoardElement = current
-        ? { ...current, points: [...points, pos.x, pos.y] }
-        : { id: `${userId}-${crypto.randomUUID()}`, type: 'polyline', x: 0, y: 0,
-          points: [pos.x, pos.y], color, fill: fillColor, strokeWidth, lineStyle, zIndex: 5,
-          createdBy: userId, version: 1, updatedAt: Date.now() };
-      polyline.current = next;
-      setDraftElement(next);
-      setPolylinePointer(pos);
-      return;
-    }
-
-    if (tool === 'eraser') { setIsDrawing(true); return; }
-    setIsDrawing(true);
-    drawStart.current = pos;
-
-    const id = `${userId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const isPolyline = tool === 'pen' || tool === 'line';
-
-    const base: BoardElement = {
-      id, type: tool as ElementType,
-      x: isPolyline ? 0 : pos.x,
-      y: isPolyline ? 0 : pos.y,
-      color, fill: fillColor, strokeWidth, lineStyle, fontSize, fontFamily,
-      zIndex: 5,
-      createdBy: userId, version: 1, updatedAt: Date.now(),
-    };
-
-    if (tool === 'pen' || tool === 'line') {
-      base.points = [pos.x, pos.y];
-    }
-    if (['rect', 'ellipse', 'triangle', 'star', 'diamond', 'text'].includes(tool)) {
-      base.width = 0; base.height = 0;
-    }
-    setDraftElement(base);
-  };
-
-  const handleMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    const pos = getPointerPosFromEvent(e.evt as any);
-    if (isPanning && lastPanPos.current) {
-      const dx = e.evt.clientX - lastPanPos.current.x;
-      const dy = e.evt.clientY - lastPanPos.current.y;
-      lastPanPos.current = { x: e.evt.clientX, y: e.evt.clientY };
-      setViewport((prev) => ({ ...prev, x: prev.x + dx, y: prev.y + dy }));
-      return;
-    }
-
-    if (pos) sendCursor(pos.x, pos.y);
-
-    if (tool === 'polyline' && polyline.current && pos) {
-      setPolylinePointer(pos);
-      return;
-    }
-
-    // Групповое выделение
-    if (tool === 'select' && selectionStart.current && pos) {
-      setSelectionBox({
-        x1: selectionStart.current.x, y1: selectionStart.current.y,
-        x2: pos.x, y2: pos.y,
+  }
+  function fill(p: Point) {
+    const s = state(),
+      top = pick(items(), p, 2 / s.viewport.scale, true);
+    const change = (e: El) =>
+      commit({
+        update: [
+          {
+            ...e,
+            fill: s.options.fillOpacity ? s.color : 'transparent',
+            fillOpacity: s.options.fillOpacity,
+          },
+        ],
       });
+    if (top?.type === 'region' && editable(top, userId) && !top.locked) {
+      change(top);
       return;
     }
-
-    if (!isDrawing) return;
-
-    if (tool === 'eraser') {
-      const stage = stageRef.current;
-      if (stage) {
-        const pointer = stage.getPointerPosition();
-        if (pointer) {
-          const shape = stage.getIntersection(pointer);
-          if (shape && shape.id()) {
-            const idToRemove = shape.id();
-            const el = elementsMap.get(idToRemove);
-            if (el && el.createdBy === userId) {
-              removeElement(idToRemove);
-              pushHistory({ type: 'remove', element: el });
-              sendOperation({ type: 'remove', elementId: idToRemove, createdBy: userId });
-            }
-          }
-        }
+    const contours = items().filter((e) => e.type !== 'region');
+    if (
+      top &&
+      editable(top, userId) &&
+      !top.locked &&
+      (s.options.fillOpacity === 0 ||
+        !contours.some((e) => e.id !== top.id && overlaps(bounds(e), bounds(top))))
+    ) {
+      change(top);
+      return;
+    }
+    const region = fillRegion(contours, p, s.options.tolerance);
+    if (region && s.options.fillOpacity)
+      commit({
+        add: [
+          {
+            ...baseElement(region, userId, 'region'),
+            ...region,
+            fill: s.color,
+            strokeWidth: 0,
+            zIndex: 10,
+          },
+        ],
+      });
+    else if (!region) toast.info('Контур открыт или слишком велик для заливки');
+  }
+  function choose(el: El | undefined, extend: boolean) {
+    const s = state();
+    if (!el) {
+      s.setSelected(null);
+      return;
+    }
+    const group = el.groupId
+      ? items()
+          .filter((e) => e.groupId === el.groupId)
+          .map((e) => e.id)
+      : [el.id];
+    if (extend) {
+      const selected = new Set(s.selectedIds);
+      for (const id of group) {
+        if (selected.has(id)) selected.delete(id);
+        else selected.add(id);
       }
-      return;
+      s.setSelectedIds([...selected]);
+    } else if (!s.selectedIds.includes(el.id)) s.setSelectedIds(group);
+  }
+  function onDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    const at = position(e),
+      s = state(),
+      from = world(at, s.viewport),
+      p = snap(from, e.altKey);
+    if (e.pointerType === 'touch' && penPointer.current !== undefined) return;
+    if (e.pointerType === 'pen') {
+      penPointer.current = e.pointerId;
+      fingers.current.clear();
+      pinch.current = null;
+      suppress.current = false;
     }
-
-    if (!draftElement || !pos) return;
-
-    const updated = { ...draftElement };
-    if (tool === 'pen') {
-      const points = draftElement.points || [];
-      if (points.length && Math.hypot(pos.x - points[points.length - 2], pos.y - points[points.length - 1]) < 0.6 / viewport.scale) return;
-      updated.points = [...(draftElement.points || []), pos.x, pos.y];
-    } else if (tool === 'line') {
-      const pts = draftElement.points || [0, 0];
-      updated.points = [pts[0], pts[1], pos.x, pos.y];
-    } else if (tool === 'rect' || tool === 'text' || tool === 'triangle' || tool === 'star' || tool === 'diamond') {
-      updated.width = pos.x - draftElement.x;
-      updated.height = pos.y - draftElement.y;
-    } else if (tool === 'ellipse') {
-      Object.assign(updated, dragBounds(drawStart.current!, pos, e.evt.shiftKey));
-      updated.radius = undefined;
-    }
-    setDraftElement(updated);
-  };
-
-  const handleMouseUp = () => {
-    if (tool === 'polyline') return;
-    // Завершение группового выделения
-    if (selectionStart.current && selectionBox) {
-      const { x1, y1, x2, y2 } = selectionBox;
-      const minX = Math.min(x1, x2);
-      const maxX = Math.max(x1, x2);
-      const minY = Math.min(y1, y2);
-      const maxY = Math.max(y1, y2);
-      if (Math.abs(maxX - minX) > 5 || Math.abs(maxY - minY) > 5) {
-        const ids: string[] = [];
-        for (const el of elements) {
-          if (!isOwner && el.createdBy !== userId) continue;
-          const { x: ex, y: ey, width: ew, height: eh } = elementBounds(el);
-          if (ex + ew >= minX && ex <= maxX && ey + eh >= minY && ey <= maxY) {
-            ids.push(el.id);
-          }
-        }
-        setSelectedIds(ids);
+    onPointerPosition(at);
+    hover.current = at;
+    e.currentTarget.focus({ preventScroll: true });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      fingers.current.set(e.pointerId, at);
+      if (fingers.current.size >= 2) {
+        const [a, b] = fingers.current.values();
+        pinch.current = { center: middle(a, b), distance: distance(a, b) || 1, view: s.viewport };
+        suppress.current = true;
+        gesture.current = null;
+        clearTimeout(hold.current);
+        refresh();
+        return;
       }
-      selectionStart.current = null;
-      setSelectionBox(null);
-      return;
     }
-
-    if (isPanning) {
-      setIsPanning(false);
-      lastPanPos.current = null;
-      return;
-    }
-    if (!isDrawing || !draftElement) { setIsDrawing(false); return; }
-
-    let shouldSave = true;
-    if (draftElement.type === 'pen' && (draftElement.points?.length ?? 0) < 4) shouldSave = false;
-    if (['rect', 'ellipse', 'triangle', 'star', 'diamond'].includes(draftElement.type)) {
-      const w = Math.abs(draftElement.width || draftElement.radius || 0);
-      const h = Math.abs(draftElement.height || draftElement.radius || 0);
-      if (w < 5 && h < 5) shouldSave = false;
-    }
-    if (draftElement.type === 'text') {
-      let w = Math.abs(draftElement.width || 0), h = Math.abs(draftElement.height || 0);
-      if (w < 20 || h < 20) { w = 200; h = 40; }
-      setTextInput({ x: draftElement.x, y: draftElement.y, width: w, height: h, text: '' });
-      setDraftElement(null); setIsDrawing(false); return;
-    }
-    if (shouldSave) {
-      addElement(draftElement);
-      pushHistory({ type: 'add', element: draftElement });
-      sendOperation({ type: 'add', element: draftElement });
-    }
-    setDraftElement(null); setIsDrawing(false);
-  };
-
-  const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
-    e.evt.preventDefault();
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const localX = e.evt.clientX - rect.left;
-    const localY = e.evt.clientY - rect.top;
-
-    setViewport((prev) => {
-      const oldScale = prev.scale;
-      const newScale = e.evt.deltaY < 0 ? oldScale * 1.1 : oldScale / 1.1;
-      const clamped = Math.max(0.2, Math.min(4, newScale));
-      const mousePointTo = {
-        x: (localX - prev.x) / oldScale,
-        y: (localY - prev.y) / oldScale,
+    if (suppress.current || e.button === 2) return;
+    activePointer.current = e.pointerId;
+    pointerStart.current = at;
+    if (e.pointerType === 'touch' && !selectingArea)
+      hold.current = setTimeout(() => {
+        const el = pick(items(), from, 5 / s.viewport.scale);
+        if (!el) return;
+        gesture.current = null;
+        choose(el, false);
+        onMenu(at);
+        suppress.current = true;
+        refresh();
+      }, 550);
+    if (selectingArea && !space.current && e.button === 0)
+      gesture.current = { kind: 'area', start: from, end: from };
+    else if (s.tool === 'hand' || space.current || e.button === 1)
+      gesture.current = { kind: 'pan', start: at, view: s.viewport };
+    else if (s.tool === 'select') {
+      const picked = selection(),
+        h = Object.entries(handles(picked, s.viewport.scale)).find(
+          ([, point]) => distance(from, point) < 10 / s.viewport.scale
+        );
+      if (h && editable(picked[0], userId))
+        gesture.current = {
+          kind: 'handle',
+          start: from,
+          item: picked[0],
+          preview: picked[0],
+          handle: h[0],
+        };
+      else {
+        const el = pick(items(), from, 6 / s.viewport.scale);
+        choose(el, e.shiftKey);
+        const selected = selection().filter((item) => editable(item, userId) && !item.locked);
+        if (el && selected.length)
+          gesture.current = {
+            kind: 'move',
+            start: from,
+            items: selected,
+            preview: selected,
+            guides: {},
+          };
+        if (!el) gesture.current = { kind: 'box', start: from, end: from };
+      }
+    } else if (s.tool === 'eraser') gesture.current = { kind: 'erase', points: [from] };
+    else if (s.tool === 'text') gesture.current = { kind: 'text', start: p, end: p };
+    else if (
+      s.tool === 'bucket' ||
+      s.tool === 'compass' ||
+      s.tool === 'polyline' ||
+      (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape))
+    )
+      gesture.current = null;
+    else if (s.tool === 'pen') {
+      const o = s.options;
+      const element = {
+        ...baseElement(from, userId, 'pen'),
+        points: [0, 0],
+        pressures: [e.pressure || 0.5],
+        brush: o.brush,
+        pressureSensitivity: o.pressureSensitivity,
+        smoothing: Math.min(1, (o.smoothing * s.personal.smoothing) / 0.55),
+        lineCap: o.lineCap,
       };
-      return {
-        scale: clamped,
-        x: localX - mousePointTo.x * clamped,
-        y: localY - mousePointTo.y * clamped,
+      gesture.current = { kind: 'draw', start: from, element };
+    } else {
+      const k = s.tool === 'shape' ? s.options.shape : s.tool;
+      const type = k === 'line' || k === 'wavy' ? 'line' : 'shape';
+      const element = {
+        ...baseElement(p, userId, type),
+        shape: k,
+        width: 0,
+        height: 0,
+        sides: s.options.sides,
+        hiddenEdges: s.options.hiddenEdges,
+        lineStyle: k === 'wavy' ? ('wavy' as const) : s.lineStyle,
       };
-    });
-  };
-
-  const finishTextInput = () => {
-    if (!textInput) return;
-    if (!textInput.text.trim()) { setTextInput(null); return; }
-    const id = `${userId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const el: BoardElement = {
-      id, type: 'text', x: textInput.x, y: textInput.y,
-      width: textInput.width, height: textInput.height, text: textInput.text,
-      fontSize, fontFamily, color, strokeWidth: 0, zIndex: 5,
-      createdBy: userId, version: 1, updatedAt: Date.now(),
-    };
-    addElement(el);
-    pushHistory({ type: 'add', element: el });
-    sendOperation({ type: 'add', element: el });
-    setTextInput(null);
-  };
-
-  const handleElementClick = (e: Konva.KonvaEventObject<MouseEvent>, el: BoardElement) => {
-    if (tool !== 'select') return;
-    e.cancelBubble = true;
-    if (e.evt.shiftKey) {
-      const next = selectedIds.includes(el.id)
-        ? selectedIds.filter((id) => id !== el.id)
-        : [...selectedIds, el.id];
-      setSelectedIds(next);
-    } else if (!selectedIds.includes(el.id)) {
-      setSelected(el.id);
+      gesture.current = { kind: 'draw', start: p, element };
     }
-  };
-
-  const handleDragStart = (e: Konva.KonvaEventObject<DragEvent>, el: BoardElement) => {
-    const ids = selectedIds.includes(el.id) ? selectedIds : [el.id];
-    const movable = ids.map((id) => elementsMap.get(id))
-      .filter((element): element is BoardElement => !!element && (isOwner || element.createdBy === userId));
-    setSelectedIds(movable.map((element) => element.id));
-    const nodes = new Map<string, Konva.Node>();
-    for (const element of movable) {
-      const node = stageRef.current?.findOne((candidate: Konva.Node) => candidate.id() === element.id);
-      if (node) nodes.set(element.id, node);
-    }
-    groupDrag.current = { anchor: el.id, origin: elementOrigin(el), elements: movable, nodes };
-    e.cancelBubble = true;
-  };
-
-  const handleDragMove = (e: Konva.KonvaEventObject<DragEvent>) => {
-    getPointerPosFromEvent(e.evt);
-    const drag = groupDrag.current;
-    if (!drag) return;
-    const dx = e.target.x() - drag.origin.x, dy = e.target.y() - drag.origin.y;
-    for (const element of drag.elements) {
-      if (element.id === drag.anchor) continue;
-      const origin = elementOrigin(element);
-      drag.nodes.get(element.id)?.position({ x: origin.x + dx, y: origin.y + dy });
-    }
-  };
-
-  const handleDragEnd = (e: Konva.KonvaEventObject<DragEvent>, el: BoardElement) => {
-    getPointerPosFromEvent(e.evt);
-    const drag = groupDrag.current;
-    const origin = drag?.origin ?? elementOrigin(el);
-    const dx = e.target.x() - origin.x, dy = e.target.y() - origin.y;
-    const before = drag?.elements ?? [el];
-    groupDrag.current = null;
-    if (Math.abs(dx) + Math.abs(dy) < 1e-8) return;
-    const changes = before.filter((element) => useBoardStore.getState().elements.has(element.id))
-      .map((element) => ({ before: element, after: translateElement(element, dx, dy) }));
-    for (const change of changes) {
-      updateElement(change.after);
-      sendOperation({ type: 'update', element: change.after });
-    }
-    if (changes.length) pushHistory({ type: 'update', element: changes[0].after, previous: changes[0].before, changes });
-  };
-
-  const handleTransformEnd = (e: Konva.KonvaEventObject<Event>, el: BoardElement) => {
-    const node = e.target;
-    const scaleX = node.scaleX(), scaleY = node.scaleY();
-    node.scaleX(1); node.scaleY(1);
-    const size = elementSize(el);
-    const width = Math.max(5, Math.abs(size.width * scaleX));
-    const height = Math.max(5, Math.abs(size.height * scaleY));
-    const updated: BoardElement = {
-      ...el, x: node.x(), y: node.y(),
-      width, height,
-    };
-    if (el.type === 'ellipse') {
-      updated.x -= width / 2;
-      updated.y -= height / 2;
-      updated.radius = undefined;
-    }
-    if (el.points) {
-      updated.points = el.points.map((p, i) => p * (i % 2 === 0 ? scaleX : scaleY));
-    }
-    updateElement(updated);
-    pushHistory({ type: 'update', element: updated, previous: el });
-    sendOperation({ type: 'update', element: updated });
-  };
-
-  const buildCommonProps = (el: BoardElement, isDraft: boolean) => {
-    const isSelected = selectedIds.includes(el.id);
-    const isHovered = hoveredId === el.id;
-    const isEraserHover = tool === 'eraser' && isHovered;
-    const isSelectHover = tool === 'select' && isHovered;
-    const canInteract = tool === 'select' && (isOwner || el.createdBy === userId) && !isDraft;
-
-    let glowColor: string | undefined;
-    let glowBlur = 0;
-    if (isDraft) { glowColor = '#2ecc71'; glowBlur = 16; }
-    else if (isEraserHover) { glowColor = '#ff6b6b'; glowBlur = 12; }
-    else if (isSelected) { glowColor = '#2563eb'; glowBlur = 14; }
-    else if (isSelectHover) { glowColor = '#60a5fa'; glowBlur = 8; }
-
-    return {
-      key: el.id, id: el.id, x: el.x, y: el.y,
-      draggable: canInteract,
-      onClick: (e: Konva.KonvaEventObject<MouseEvent>) => handleElementClick(e, el),
-      onTap: (e: Konva.KonvaEventObject<MouseEvent>) => handleElementClick(e, el),
-      onMouseEnter: () => setHoveredId(el.id),
-      onMouseLeave: () => setHoveredId(null),
-      onDragStart: (e: Konva.KonvaEventObject<DragEvent>) => handleDragStart(e, el),
-      onDragMove: handleDragMove,
-      onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => handleDragEnd(e, el),
-      onTransformEnd: (e: Konva.KonvaEventObject<Event>) => handleTransformEnd(e, el),
-      opacity: isDraft ? 0.9 : 1,
-      shadowColor: glowColor, shadowBlur: glowBlur,
-      shadowOpacity: glowColor ? 1 : 0,
-    };
-  };
-
-  const renderElement = (el: BoardElement, isDraft = false) => {
-    const props = buildCommonProps(el, isDraft);
-    const ls = el.lineStyle || 'solid';
-    const dash = ls === 'dashed' ? [10, 6] : ls === 'dotted' ? [2, 6] : undefined;
-
-    if (['pen', 'polyline', 'line'].includes(el.type) && el.points) {
-      return <StrokeShape key={el.id} el={el} commonProps={props} />;
-    }
-    if (el.type === 'rect') {
-      return <Rect {...props} width={el.width} height={el.height} stroke={el.color} strokeWidth={el.strokeWidth} fill={el.fill || 'transparent'} dash={dash} />;
-    }
-    if (el.type === 'ellipse') {
-      const { width, height } = elementSize(el);
-      return (
-        <Ellipse {...props} x={el.x + width / 2} y={el.y + height / 2} radiusX={Math.abs(width / 2)} radiusY={Math.abs(height / 2)}
-          stroke={el.color} strokeWidth={el.strokeWidth} fill={el.fill || 'transparent'} dash={dash}
-        />
+    refresh();
+  }
+  function onMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    const at = position(e),
+      s = state();
+    hover.current = at;
+    onPointerPosition(at);
+    if (pointerStart.current && distance(pointerStart.current, at) > 8) clearTimeout(hold.current);
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, at);
+    if (pinch.current && fingers.current.size >= 2) {
+      const [a, b] = fingers.current.values(),
+        original = pinch.current;
+      s.setViewport(
+        zoomAt(
+          original.view,
+          middle(a, b),
+          Math.max(0.1, (original.view.scale * distance(a, b)) / original.distance),
+          world(original.center, original.view)
+        )
       );
+      return;
     }
-    if (el.type === 'triangle') {
-      return <TriangleShape el={el} commonProps={props} />;
+    if (suppress.current) return;
+    if (activePointer.current !== undefined && activePointer.current !== e.pointerId) return;
+    const p = world(at, s.viewport),
+      g = gesture.current;
+    if (performance.now() - lastCursor.current > 80) {
+      lastCursor.current = performance.now();
+      sendCursor(p.x, p.y);
     }
-    if (el.type === 'diamond') {
-      return <DiamondShape el={el} commonProps={props} />;
+    if (pattern.current) {
+      pattern.current.hover = p;
+      pattern.current.shift = e.shiftKey;
     }
-    if (el.type === 'star') {
-      return <StarShape el={el} commonProps={props} />;
-    }
-    if (el.type === 'text' && el.text) {
-      return <Text {...props} text={el.text} fontSize={el.fontSize || 16} fontFamily={el.fontFamily || 'Arial'} fill={el.color} width={el.width ? Math.abs(el.width) - 10 : undefined} padding={5} />;
-    }
-    if (el.type === 'image' && el.imageUrl) {
-      return <KonvaImageElement key={el.id} el={el} commonProps={props} />;
-    }
-    return null;
-  };
-
-  const renderGrid = () => {
-    if (background === 'plain') return null;
-    const lines: JSX.Element[] = [];
-    const GRID_SIZE = 20;
-    const RANGE = 3000;
-
-    if (background === 'light-grid' || background === 'dark-grid') {
-      const stroke = background === 'light-grid' ? '#ddd' : '#555';
-      for (let x = -RANGE; x <= RANGE; x += GRID_SIZE) {
-        lines.push(<Line key={`v${x}`} points={[x, -RANGE, x, RANGE]} stroke={stroke} strokeWidth={0.5} listening={false} />);
-      }
-      for (let y = -RANGE; y <= RANGE; y += GRID_SIZE) {
-        lines.push(<Line key={`h${y}`} points={[-RANGE, y, RANGE, y]} stroke={stroke} strokeWidth={0.5} listening={false} />);
-      }
-    }
-    if (background === 'dots') {
-      for (let x = -RANGE; x <= RANGE; x += 40) {
-        for (let y = -RANGE; y <= RANGE; y += 40) {
-          lines.push(<Rect key={`d${x}-${y}`} x={x} y={y} width={2} height={2} fill="#bbb" listening={false} />);
+    if (g?.kind === 'pan')
+      s.setViewport({ ...g.view, x: g.view.x + at.x - g.start.x, y: g.view.y + at.y - g.start.y });
+    if (g?.kind === 'move' && distance(g.start, p) > 2 / s.viewport.scale)
+      Object.assign(g, align(g.items, p.x - g.start.x, p.y - g.start.y, e.altKey));
+    if (g?.kind === 'handle') g.preview = transform(g.item, g.handle, p, g.start, e.shiftKey);
+    if (g?.kind === 'box' || g?.kind === 'area' || g?.kind === 'text') g.end = p;
+    if (
+      g?.kind === 'erase' &&
+      distance(g.points.at(-1)!, p) > 1 / s.viewport.scale &&
+      g.points.length < 16000
+    )
+      g.points.push(p);
+    if (g?.kind === 'draw') {
+      const el = g.element;
+      if (el.type === 'pen') {
+        const points = el.points!,
+          pressures = el.pressures!;
+        const native = e.nativeEvent,
+          events = native.getCoalescedEvents?.() || [];
+        for (const sample of events.length ? events : [native]) {
+          const q = world(position(sample), s.viewport),
+            x = q.x - el.x,
+            y = q.y - el.y;
+          if (
+            points.length < 24000 &&
+            Math.hypot(x - points.at(-2)!, y - points.at(-1)!) > 0.65 / s.viewport.scale
+          ) {
+            points.push(x, y);
+            pressures.push(sample.pressure || 0.5);
+          }
         }
-      }
+        g.element = { ...el };
+      } else g.element = stretch(el, snap(p, e.altKey), g.start, e.shiftKey);
     }
-    if (background === 'lines') {
-      for (let y = -RANGE; y <= RANGE; y += GRID_SIZE) {
-        lines.push(<Line key={`h${y}`} points={[-RANGE, y, RANGE, y]} stroke="#ddd" strokeWidth={0.5} listening={false} />);
+    refresh();
+  }
+  function onUp(e: React.PointerEvent<HTMLCanvasElement>, cancel = false) {
+    if (e.pointerType === 'touch' && penPointer.current !== undefined) return;
+    if (penPointer.current === e.pointerId) penPointer.current = undefined;
+    clearTimeout(hold.current);
+    fingers.current.delete(e.pointerId);
+    if (suppress.current) {
+      if (!fingers.current.size) {
+        suppress.current = false;
+        pinch.current = null;
+        activePointer.current = undefined;
       }
+      refresh();
+      return;
     }
-    return lines;
-  };
-
+    if (activePointer.current !== e.pointerId) return;
+    activePointer.current = undefined;
+    const at = position(e),
+      s = state(),
+      p = world(at, s.viewport),
+      g = gesture.current;
+    gesture.current = null;
+    if (cancel || e.button === 2 || g?.kind === 'pan') {
+      refresh();
+      return;
+    }
+    if (g?.kind === 'box')
+      s.setSelectedIds(
+        items()
+          .filter(
+            (el) =>
+              distance(g.start, g.end) > 3 / s.viewport.scale &&
+              overlaps(bounds(el), dragBounds(g.start, g.end))
+          )
+          .map((el) => el.id)
+      );
+    if (g?.kind === 'area') {
+      const box = dragBounds(g.start, g.end);
+      onArea(box.width > 1 && box.height > 1 ? box : undefined);
+    }
+    if (g?.kind === 'erase') {
+      if (distance(g.points.at(-1)!, p) > 0) g.points.push(p);
+      commit(erase(g.points, userId));
+    }
+    if (g?.kind === 'move') {
+      commit({
+        update: g.preview.flatMap((moved, i) => {
+          const current = s.elements.get(moved.id),
+            original = g.items[i];
+          return current && !current.locked
+            ? [
+                {
+                  ...current,
+                  x: current.x + moved.x - original.x,
+                  y: current.y + moved.y - original.y,
+                },
+              ]
+            : [];
+        }),
+      });
+    }
+    if (g?.kind === 'handle') commit({ update: [g.preview] });
+    if (g?.kind === 'draw') {
+      const el = g.element;
+      if (el.type === 'pen' && el.points?.length === 2) {
+        el.points.push(0.01, 0);
+        el.pressures!.push(el.pressures![0]);
+      }
+      if (
+        el.type === 'pen' ||
+        (el.type === 'line' && (el.points?.length ?? 0) >= 4) ||
+        ((el.width ?? 0) > 1 && (el.height ?? 0) > 1)
+      )
+        commit({ add: [el] });
+    }
+    if (g?.kind === 'text') {
+      const b = dragBounds(g.start, g.end);
+      setText({
+        ...baseElement(b, userId, 'text'),
+        ...b,
+        strokeWidth: 0,
+        text: '',
+        width: Math.max(120, b.width),
+        height: Math.max(32, b.height),
+        fontSize: s.fontSize,
+        fontFamily: s.fontFamily,
+      });
+    }
+    if (!g && s.tool === 'bucket') fill(p);
+    if (
+      !g &&
+      (s.tool === 'compass' ||
+        s.tool === 'polyline' ||
+        (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape)))
+    )
+      stagePattern(snap(p, e.altKey), e.shiftKey);
+    if (
+      s.tool === 'select' ||
+      (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape))
+    ) {
+      const prev = lastTap.current,
+        el = s.tool === 'select' ? pick(items(), p, 4 / s.viewport.scale) : undefined;
+      const now = performance.now();
+      if (prev && now - prev.at < 340 && distance(prev.p, at) < 16 && prev.id === el?.id) {
+        if (pattern.current) finishPattern();
+        else if (
+          el &&
+          (el.type === 'text' || el.type === 'sticky') &&
+          editable(el, userId) &&
+          !el.locked
+        )
+          setText(el);
+        lastTap.current = undefined;
+      } else lastTap.current = { at: now, p: at, id: el?.id };
+    }
+    refresh();
+  }
+  function finishText() {
+    if (!text) return;
+    if (text.text?.trim())
+      commit(state().elements.has(text.id) ? { update: [text] } : { add: [text] });
+    setText(null);
+    surface.current?.focus({ preventScroll: true });
+  }
+  const view = useBoardStore((s) => s.viewport);
+  const textPoint = text && screen(text, view);
   return (
-    <div
-      ref={containerRef}
-      style={{
-        width: '100%', height: '100%',
-        position: 'absolute', top: 0, left: 0,
-        overflow: 'hidden',
-        backgroundColor: background === 'dark-grid' ? '#333' : '#fafafa',
-      }}
-    >
-      <Stage
-        ref={stageRef}
-        width={size.width}
-        height={size.height}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onDblClick={() => { if (tool === 'polyline') finishPolyline(); }}
-        onDblTap={() => { if (tool === 'polyline') finishPolyline(); }}
-        onTouchStart={handleMouseDown as any}
-        onTouchMove={handleMouseMove as any}
-        onTouchEnd={handleMouseUp}
-        onWheel={handleWheel}
+    <>
+      <canvas
+        className="board-surface"
+        aria-label="Холст доски"
+        data-board-surface
+        tabIndex={0}
+        ref={surface}
         style={{
-          cursor: isPanning ? 'grabbing'
-            : tool === 'hand' ? 'grab'
-            : tool === 'select' ? 'default'
-            : tool === 'eraser' ? 'cell'
-            : 'crosshair',
+          cursor: selectingArea
+            ? 'crosshair'
+            : tool === 'eraser'
+              ? 'none'
+              : tool === 'hand'
+                ? 'grab'
+                : tool === 'select'
+                  ? 'default'
+                  : 'crosshair',
         }}
-      >
-        <Layer listening={false}>
-          <Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale}>
-            {renderGrid()}
-          </Group>
-        </Layer>
-
-        <Layer>
-          <Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale}>
-            <Group ref={contentRef}>{elements.map((el) => renderElement(el))}</Group>
-            {draftElement && renderElement(draftElement.type === 'polyline' && polylinePointer
-              ? { ...draftElement, points: [...(draftElement.points || []), polylinePointer.x, polylinePointer.y] }
-              : draftElement, true)}
-
-            {/* Рамка выделения */}
-            {selectionBox && (
-              <Rect
-                x={Math.min(selectionBox.x1, selectionBox.x2)}
-                y={Math.min(selectionBox.y1, selectionBox.y2)}
-                width={Math.abs(selectionBox.x2 - selectionBox.x1)}
-                height={Math.abs(selectionBox.y2 - selectionBox.y1)}
-                stroke="#2563eb"
-                strokeWidth={1}
-                dash={[4, 4]}
-                fill="rgba(37, 99, 235, 0.1)"
-                listening={false}
-              />
-            )}
-          </Group>
-        </Layer>
-
-        <Layer>
-          {selectedId && selectedIds.length === 1 && tool === 'select' && (
-            <Transformer
-              ref={trRef}
-              rotateEnabled={false}
-              keepRatio={false}
-              enabledAnchors={['top-left', 'top-right', 'bottom-left', 'bottom-right']}
-              boundBoxFunc={(oldBox, newBox) => (newBox.width < 10 || newBox.height < 10 ? oldBox : newBox)}
-            />
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={(e) => onUp(e)}
+        onPointerCancel={(e) => onUp(e, true)}
+        onLostPointerCapture={(e) => {
+          if (fingers.current.has(e.pointerId) || activePointer.current === e.pointerId)
+            onUp(e, true);
+        }}
+        onPointerLeave={() => {
+          hover.current = null;
+          refresh();
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const p = position(e),
+            s = state();
+          choose(pick(items(), world(p, s.viewport), 6 / s.viewport.scale), false);
+          onMenu(p);
+        }}
+      />
+      {(hint || selectingArea) && (
+        <div className="canvas-hint">
+          {selectingArea ? 'Выделите прямоугольник для экспорта' : hint}
+          {pattern.current && (
+            <button className="btn-secondary" onClick={finishPattern}>
+              Готово
+            </button>
           )}
-        </Layer>
-
-        <Layer listening={false}>
-          {Array.from(cursors.values()).map((c) => {
-            const sx = c.x * viewport.scale + viewport.x;
-            const sy = c.y * viewport.scale + viewport.y;
-            return (
-              <Group key={c.socketId} x={sx} y={sy}>
-                <Line points={[0, 0, 0, 16, 4, 12]} stroke={c.color} strokeWidth={2} fill={c.color} closed />
-                <Rect x={6} y={18} width={c.userName.length * 7 + 12} height={20} fill={c.color} cornerRadius={4} />
-                <Text x={12} y={22} text={c.userName} fontSize={12} fill="#fff" />
-              </Group>
-            );
-          })}
-        </Layer>
-      </Stage>
-      <button className="btn-secondary" title="Скачать все объекты доски в PNG" style={{ position: 'absolute', bottom: 20, right: 20, zIndex: 20 }}
-        onClick={() => { try { if (contentRef.current && contentRef.current.find('Image').length !== elements.filter(el => el.type === 'image').length) throw new Error('Дождитесь загрузки всех изображений'); if (contentRef.current) exportBoardPNG(contentRef.current, 'not-miro', background === 'dark-grid'); }
-          catch (error) { toast.error(error instanceof Error ? error.message : 'Не удалось скачать PNG'); } }}>Скачать PNG</button>
-
-      {tool === 'polyline' && (
-        <div style={{ position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',
-          padding: '8px 12px', background: '#fff', borderRadius: 8, pointerEvents: 'none' }}>
-          Клик — вершина · Двойной клик — завершить · Esc — отменить
-        </div>
-      )}
-
-      {textInput && (
-        <div
-          style={{
-            position: 'absolute',
-            top: textInput.y * viewport.scale + viewport.y,
-            left: textInput.x * viewport.scale + viewport.x,
-            width: textInput.width * viewport.scale,
-            height: textInput.height * viewport.scale,
-            zIndex: 100,
-          }}
-        >
-          <div style={{ position: 'absolute', inset: -2, border: '2px dashed #2ecc71', borderRadius: 4, pointerEvents: 'none' }} />
-          <textarea
-            ref={textInputRef}
-            value={textInput.text}
-            onChange={(e) => setTextInput({ ...textInput, text: e.target.value })}
-            onBlur={finishTextInput}
-            onKeyDown={(e) => { if (e.key === 'Escape') finishTextInput(); }}
-            style={{
-              width: '100%', height: '100%', padding: '4px 6px',
-              border: 'none', outline: 'none', resize: 'none',
-              fontSize: fontSize * viewport.scale, fontFamily, color,
-              background: 'rgba(255,255,255,0.85)', lineHeight: 1.2, boxSizing: 'border-box',
+          <button
+            className="btn-secondary"
+            onClick={() => {
+              if (selectingArea) onArea();
+              pattern.current = null;
+              setHint('');
+              refresh();
             }}
-            placeholder="Введите текст..."
-          />
+          >
+            Отмена
+          </button>
         </div>
       )}
-    </div>
+      {text && textPoint && (
+        <textarea
+          className="board-text-edit"
+          autoFocus
+          aria-label="Текст на доске"
+          style={{
+            left: Math.max(4, Math.min(innerWidth - 134, textPoint.x)),
+            top: Math.max(4, Math.min(innerHeight - 100, textPoint.y)),
+            width: Math.min(innerWidth - 12, Math.max(130, (text.width ?? 200) * view.scale)),
+            fontSize: (text.fontSize ?? 16) * view.scale,
+            fontFamily: text.fontFamily,
+            color: text.color,
+          }}
+          value={text.text}
+          maxLength={20000}
+          onChange={(e) => setText({ ...text, text: e.target.value })}
+          onBlur={finishText}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setText(null);
+            }
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) finishText();
+          }}
+        />
+      )}
+    </>
   );
 }

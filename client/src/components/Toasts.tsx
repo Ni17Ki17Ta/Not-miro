@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import type { Toast, ToastType } from '../types';
 
 // ============ Zustand-стор для тостов ============
@@ -41,26 +41,10 @@ export const toast = {
 export function Toasts() {
   const toasts = useToastStore((s) => s.toasts);
   const remove = useToastStore((s) => s.remove);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!mounted) return null;
-
-  return (
-    <div className="toasts">
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={`toast ${t.type}`}
-          onClick={() => remove(t.id)}
-          role="alert"
-        >
-          {t.message}
-        </div>
-      ))}
-    </div>
-  );
+  return <div className="toasts">
+    {toasts.map(({ id, type, message }) => <div key={id} className={`toast ${type}`} role={type === 'error' ? 'alert' : 'status'}>
+      <span>{message}</span>
+      <button className="icon-btn" onClick={() => remove(id)} aria-label="Закрыть уведомление"><X size={17}/></button>
+    </div>)}
+  </div>;
 }

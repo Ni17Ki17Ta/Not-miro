@@ -1,10 +1,14 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { ArrowUpRight, LogOut, Plus, Trash2, RotateCw, Link2, LayoutPanelTop, Pencil } from 'lucide-react';
+import { Brand, IdeaSketch } from '../components/Brand';
+import './Dashboard.css';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import {
   getMyBoards,
   createBoard,
   deleteBoard,
+  updateBoard,
   regenerateInvite,
   buildInviteUrl,
 } from '../api/boards';
@@ -20,6 +24,14 @@ export default function Dashboard() {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [action, setAction] = useState<{ kind: 'delete' | 'regenerate' | 'rename'; board: BoardListItem } | null>(null);
+  const [newTitle, setNewTitle] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (action) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [action]);
 
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
@@ -66,7 +78,6 @@ export default function Dashboard() {
   };
 
   const handleRegenerate = async (board: BoardListItem) => {
-    if (!window.confirm('Старая ссылка перестанет работать. Продолжить?')) return;
     setBusyId(board.id);
     try {
       const res = await regenerateInvite(board.id);
@@ -84,9 +95,6 @@ export default function Dashboard() {
   };
 
   const handleDelete = async (board: BoardListItem) => {
-    if (!window.confirm(`Удалить доску «${board.title}»? Это действие необратимо.`)) {
-      return;
-    }
     setBusyId(board.id);
     try {
       await deleteBoard(board.id);
@@ -109,102 +117,90 @@ export default function Dashboard() {
     navigate('/login', { replace: true });
   };
 
-  return (
-    <div className="dashboard">
-      <div className="dashboard-header">
-        <h1>Мои доски</h1>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <span style={{ color: '#666' }}>{user?.name}</span>
+  const confirm = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!action || busyId) return;
+    const { board, kind } = action;
+    if (kind === 'delete') await handleDelete(board);
+    if (kind === 'regenerate') await handleRegenerate(board);
+    if (kind === 'rename') {
+      if (!newTitle.trim()) return;
+      setBusyId(board.id);
+      try {
+        const updated = await updateBoard(board.id, { title: newTitle.trim() });
+        setBoards((items) => items.map((item) => item.id === board.id ? { ...item, ...updated } : item));
+      } catch (error) {
+        toast.error(getErrorMessage(error));
+      } finally {
+        setBusyId(null);
+      }
+    }
+    setAction(null);
+  };
+
+  return <main className="dashboard">
+    <div className="dashboard-wrap">
+      <header className="dashboard-header">
+        <Brand />
+        <div className="dashboard-account">
+          <span>{user?.name}</span>
           <AdminLink />
-          <button onClick={handleLogout} className="btn-secondary">
-            Выйти
+          <button onClick={handleLogout} aria-label="Выйти" title="Выйти" className="icon-btn"><LogOut size={18}/></button>
+        </div>
+      </header>
+      <div className="studio">
+        <div className="studio-copy">
+          <h1>Мои доски</h1>
+          <form className="create-board-form" onSubmit={handleCreate}>
+            <input type="text" placeholder="Название новой доски" aria-label="Название новой доски" value={title}
+              onChange={(e) => setTitle(e.target.value)} maxLength={200} disabled={creating} />
+            <button type="submit" className="btn-primary" disabled={creating || !title.trim()}>
+              {creating ? <span className="spinner"/> : <Plus size={19}/>}Создать
+            </button>
+          </form>
+        </div>
+        <IdeaSketch/>
+      </div>
+      {loading ? <p className="empty-state">Загрузка досок…</p> : boards.length === 0 ?
+        <div className="empty-state"><LayoutPanelTop size={32}/><h2>Пока нет досок</h2><p>Введите название выше и создайте первую доску.</p></div> :
+        <section className="boards-grid" aria-label="Ваши доски">
+          {boards.map((board) => (
+            <article key={board.id} className="board-card">
+              <Link to={`/board/${board.id}`} aria-label={`Открыть доску «${board.title}»`} className="board-card-link">
+                <div className="card-cover"><LayoutPanelTop size={23}/></div>
+                <ArrowUpRight size={20} />
+                <h2 title={board.title}>{board.title}</h2>
+                <p>Обновлено {new Date(board.updatedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+              </Link>
+              <div className="card-actions">
+                <button onClick={() => handleInvite(board)} className="invite-button" title="Скопировать ссылку-приглашение"><Link2 size={17}/>Пригласить</button>
+                <button onClick={() => setAction({kind: 'regenerate', board})} className="icon-btn" disabled={busyId === board.id}
+                  aria-label="Обновить ссылку" title="Обновить ссылку"><RotateCw size={17}/></button>
+                <button onClick={() => { setNewTitle(board.title); setAction({kind: 'rename', board}); }} className="icon-btn"
+                  aria-label="Переименовать доску" title="Переименовать доску"><Pencil size={17}/></button>
+                <button onClick={() => setAction({kind: 'delete', board})} disabled={busyId === board.id} className="icon-btn remove-board"
+                  aria-label="Удалить доску" title="Удалить доску"><Trash2 size={17}/></button>
+              </div>
+            </article>
+          ))}
+        </section>}
+    </div>
+    <dialog ref={dialog} aria-labelledby="dashboard-confirm" className="dashboard-confirm"
+      onCancel={(event) => { event.preventDefault(); if (!busyId) setAction(null); }}>
+      {action && <form onSubmit={confirm}>
+        <h2 id="dashboard-confirm">{action.kind === 'delete' ? 'Удалить доску?' : action.kind === 'rename' ? 'Переименовать доску' : 'Обновить приглашение?'}</h2>
+        {action.kind === 'rename' ? <input autoFocus aria-label="Новое название" required maxLength={200} disabled={!!busyId}
+          value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /> : <p>{action.kind === 'delete'
+            ? `Доска «${action.board.title}» и её содержимое будут удалены без возможности восстановления.`
+            : `Старая ссылка на доску «${action.board.title}» перестанет работать.`}</p>}
+        <div>
+          <button disabled={!!busyId} type="button" className="btn-secondary" onClick={() => setAction(null)}>Отмена</button>
+          <button disabled={!!busyId || (action.kind === 'rename' && !newTitle.trim())} type="submit"
+            className={action.kind === 'delete' ? 'btn-danger' : 'btn-primary'}>
+            {busyId ? 'Подождите…' : action.kind === 'delete' ? 'Удалить' : action.kind === 'rename' ? 'Сохранить' : 'Обновить'}
           </button>
         </div>
-      </div>
-
-      <form className="create-board-form" onSubmit={handleCreate}>
-        <input
-          type="text"
-          placeholder="Название новой доски"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={200}
-          disabled={creating}
-        />
-        <button type="submit" className="btn-primary" disabled={creating || !title.trim()}>
-          {creating ? 'Создание...' : 'Создать'}
-        </button>
-      </form>
-
-      {loading ? (
-        <div className="empty-state">Загрузка...</div>
-      ) : boards.length === 0 ? (
-        <div className="empty-state">
-          <p>У вас пока нет досок.</p>
-          <p>Создайте первую — это займёт секунду.</p>
-        </div>
-      ) : (
-        <div className="boards-grid">
-          {boards.map((board) => (
-            <div key={board.id} className="board-card" style={{ position: 'relative' }}>
-              {/* Красный крестик удаления в правом верхнем углу */}
-              <button
-                onClick={() => handleDelete(board)}
-                disabled={busyId === board.id}
-                title="Удалить доску"
-                style={{
-                  position: 'absolute',
-                  top: 8,
-                  right: 8,
-                  width: 24,
-                  height: 24,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#e74c3c',
-                  fontSize: 20,
-                  lineHeight: 1,
-                  cursor: 'pointer',
-                  padding: 0,
-                  opacity: busyId === board.id ? 0.4 : 1,
-                  transition: 'color 0.15s, transform 0.1s',
-                }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = 'scale(1.2)'; }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = 'scale(1)'; }}
-              >
-                ×
-              </button>
-
-              <h3 title={board.title} style={{ paddingRight: 24 }}>{board.title}</h3>
-              <div className="meta">
-                Обновлено: {new Date(board.updatedAt).toLocaleDateString('ru-RU')}
-              </div>
-              <div className="actions">
-                <Link to={`/board/${board.id}`} className="btn-secondary">
-                  Открыть
-                </Link>
-                <button
-                  onClick={() => handleInvite(board)}
-                  className="btn-secondary"
-                  title="Скопировать ссылку-приглашение"
-                >
-                  Пригласить
-                </button>
-                <button
-                  onClick={() => handleRegenerate(board)}
-                  className="btn-secondary"
-                  disabled={busyId === board.id}
-                  title="Сгенерировать новую ссылку (старая станет невалидной)"
-                >
-                  ↻
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+      </form>}
+    </dialog>
+  </main>;
 }

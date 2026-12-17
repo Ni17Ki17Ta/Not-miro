@@ -6,10 +6,11 @@ import type { Point } from '../utils/drawing';
 import type { BoardElement, Operation } from '../types';
 import { toast } from '../components/Toasts';
 
+let internalCopy='';
 export function useBoardClipboard(boardId: string, userId: string, pointer: RefObject<Point | null>, send: (op: Operation) => void) {
   const insert = useCallback((source: BoardElement[], offset: Point) => {
     const store = useBoardStore.getState();
-    if (!boardId || !userId || store.connection !== 'connected') { toast.error('Дождитесь подключения к доске'); return; }
+    if (!boardId || !userId || !store.ready || store.connection !== 'connected') { toast.error('Дождитесь подключения к доске'); return; }
     const clones = cloneSelection(source, userId, offset);
     store.addElements(clones);
     store.pushHistory({ type: 'add', element: clones[0], elements: clones });
@@ -31,6 +32,7 @@ export function useBoardClipboard(boardId: string, userId: string, pointer: RefO
       if (!source.length) return;
       const text = encodeSelection(source);
       if (text.length > 4_000_000 || source.length > 100) { toast.error('Фрагмент слишком большой для буфера обмена'); return; }
+      internalCopy=text;
       event.clipboardData.setData('text/plain', text);
       event.preventDefault();
     };
@@ -47,12 +49,29 @@ export function useBoardClipboard(boardId: string, userId: string, pointer: RefO
       } catch { toast.error('Не удалось вставить фрагмент доски'); }
     };
     const keydown = (event: KeyboardEvent) => {
-      if (!editable(event) && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
+      if (useBoardStore.getState().selectedIds.length && !editable(event) && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
         event.preventDefault(); duplicate();
       }
     };
     window.addEventListener('copy', copy); window.addEventListener('paste', paste); window.addEventListener('keydown', keydown);
     return () => { window.removeEventListener('copy', copy); window.removeEventListener('paste', paste); window.removeEventListener('keydown', keydown); };
   }, [duplicate, insert, pointer]);
-  return duplicate;
+  const copySelection=async()=>{
+    const s=useBoardStore.getState();
+    const source=s.selectedIds.flatMap(id=>s.elements.get(id)??[]);
+    const text=encodeSelection(source);
+    if(source.length>100||text.length>4_000_000){toast.error('Фрагмент слишком большой для буфера обмена');return;}
+    internalCopy=text;
+    try{await navigator.clipboard.writeText(text);}catch{toast.info('Копия доступна в меню этой вкладки');}
+  };
+  const pasteSelection=async(screen:Point)=>{
+    try{
+      const data=await navigator.clipboard?.readText().catch(()=>internalCopy) || internalCopy;
+      const source=decodeSelection(data)??decodeSelection(internalCopy);
+      if(!source)throw new Error();
+      const c=selectionCenter(source), v=useBoardStore.getState().viewport;
+      insert(source,{x:(screen.x-v.x)/v.scale-c.x,y:(screen.y-v.y)/v.scale-c.y});
+    }catch{toast.info('Скопируйте объекты доски или воспользуйтесь Ctrl+V');}
+  };
+  return {duplicate,copySelection,pasteSelection};
 }
