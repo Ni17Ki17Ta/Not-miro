@@ -7,6 +7,10 @@ import { evictBoard, getBoardElements } from '../socket/boardStore.js';
 import boardsRouter from '../routes/boards.js';
 import { errorHandler } from '../middleware/error.js';
 
+vi.mock('../services/uploadPolicy.js', () => ({
+  reserveInlineUploads: vi.fn(async () => {}),
+  assertBoardCreation: vi.fn(async () => {}),
+}));
 vi.mock('../config.js', () => ({ config: { JWT_SECRET: 'test-access-secret-that-is-not-a-real-key',
   REFRESH_SECRET: 'test-refresh-secret-that-is-not-a-real-key', NODE_ENV: 'test' } }));
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));

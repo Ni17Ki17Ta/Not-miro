@@ -1,3 +1,4 @@
+import type { RichText } from '../../../server/src/socket/richText';
 import type { Widget } from '../../../server/src/socket/widgetSchema';
 import type { WorkspaceSettings } from '../workspace/settings';
 export interface User {
@@ -102,6 +103,7 @@ export interface BoardElement {
   height?: number;
   radius?: number;
   text?: string;
+  richText?: RichText;
   fontSize?: number;
   fontFamily?: string;
   color: string;

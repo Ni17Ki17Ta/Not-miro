@@ -134,9 +134,6 @@ export function Navigation({ page, onPage }: { page: number; onPage: (i: number)
           <button onClick={() => state().setViewport({ x: 0, y: 0, scale: 1 })}>
             Вернуться к началу
           </button>
-          <button onClick={() => state().setPersonal({ minimap: !map })}>
-            <MapIcon size={16} /> {map ? 'Скрыть мини-карту' : 'Показать мини-карту'}
-          </button>
           <button
             disabled={!document.fullscreenEnabled}
             onClick={() => {
@@ -151,6 +148,14 @@ export function Navigation({ page, onPage }: { page: number; onPage: (i: number)
         </div>
       )}
       <div className="zoom-bar">
+        <button
+          aria-pressed={map}
+          aria-label="Мини-карта"
+          title={map ? 'Скрыть мини-карту' : 'Показать мини-карту'}
+          onClick={() => state().setPersonal({ minimap: !map })}
+        >
+          <MapIcon size={17} />
+        </button>
         <button aria-expanded={open} aria-label="Масштаб" onClick={() => setOpen(!open)}>
           {Math.round(v.scale * 100)}%
         </button>

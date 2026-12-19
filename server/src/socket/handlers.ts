@@ -1,3 +1,7 @@
+import { reserveInlineUploads } from '../services/uploadPolicy.js';
+import { AccountError } from '../services/account.js';
+import { operationSchema } from './operationSchema.js';
+import { diceDuration, wheelDuration } from './gameTiming.js';
 import { randomInt } from 'node:crypto';
 import {
   allows,
@@ -136,12 +140,12 @@ export function setupHandlers(io: Server): void {
       }
     });
 
-    const resync = () => {
+    const resync = (message?: string) => {
       const id = socket.boardId;
       if (!id) return;
       socket.emit('error-msg', {
         code: 'OP_REJECTED',
-        message: 'Операция отклонена. Доска обновлена с сервера.',
+        message: message ?? 'Операция отклонена. Доска обновлена с сервера.',
       });
       void getBoardElements(id).then((elements) => {
         if (socket.boardId === id)
@@ -202,6 +206,33 @@ export function setupHandlers(io: Server): void {
             }
           }
         }
+        const images = ops.flatMap((op) =>
+          (op.type === 'add' || op.type === 'update') &&
+          op.element.imageUrl &&
+          op.element.imageUrl !== elements.get(op.element.id)?.imageUrl
+            ? [op]
+            : [],
+        );
+        if (images.length) {
+          if (!images.every((op) => operationSchema.safeParse(op).success)) {
+            resync();
+            return;
+          }
+          try {
+            await reserveInlineUploads(
+              boardId,
+              userId,
+              images.map((op) => op.element.imageUrl!),
+            );
+          } catch (error) {
+            if (error instanceof AccountError) {
+              resync(error.message);
+              return;
+            }
+            throw error;
+          }
+          if (!socket.connected || socket.boardId !== boardId || !socket.rooms.has(boardId)) return;
+        }
         const elevated = allows(role, rules.removeOthers);
         if (batch) {
           const applied = applyBatch(boardId, ops, userId, elevated);
@@ -254,12 +285,23 @@ export function setupHandlers(io: Server): void {
           )
             return;
           const now = Date.now();
-          if (now - data.rolledAt < 950) return;
+          if (now - data.rolledAt < (data.kind === 'dice' ? diceDuration : wheelDuration)) return;
           const result =
             data.kind === 'dice' ? randomInt(1, data.sides + 1) : randomInt(data.choices.length);
           const update = applyOperation(
             boardId,
-            { type: 'update', element: { ...el, widget: { ...data, result, rolledAt: now } } },
+            {
+              type: 'update',
+              element: {
+                ...el,
+                widget: {
+                  ...data,
+                  ...(data.kind === 'dice' ? { previousResult: data.result } : {}),
+                  result,
+                  rolledAt: now,
+                },
+              },
+            },
             userId
           );
           if (update.ok && update.operation) {

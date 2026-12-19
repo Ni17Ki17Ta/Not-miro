@@ -1,3 +1,4 @@
+import { richTextSchema } from './richText.js';
 import { widgetSchema } from './widgetSchema.js';
 import { z } from 'zod';
 const coordinate = z.number().finite().min(-10_000_000).max(10_000_000);
@@ -38,6 +39,7 @@ const shapeIds = new Set([
   'speech',
   'cloud',
   'lightning',
+  'heart',
   'start',
   'process',
   'decision',
@@ -66,6 +68,8 @@ const shapeIds = new Set([
   'line',
   'polyline',
   'curve',
+  'lineArrow',
+  'curveArrow',
   'arc',
   'wavy',
   'sine',
@@ -146,6 +150,7 @@ export const elementSchema = z
       .refine((p) => p.length % 2 === 0)
       .optional(),
     text: z.string().max(20_000).optional(),
+    richText: richTextSchema.optional(),
     fontSize: z.number().finite().min(1).max(10_000).optional(),
     fontFamily: z.string().max(200).optional(),
     color: z.string().max(128),
@@ -163,6 +168,12 @@ export const elementSchema = z
     updatedAt: z.number().finite(),
   })
   .refine((e) => {
+    if (
+      e.richText &&
+      (!['text', 'sticky'].includes(e.type) ||
+        e.richText.runs?.some((run) => run.end > (e.text?.length ?? 0)))
+    )
+      return false;
     if (e.type === 'widget')
       return (
         !!e.widget &&
@@ -180,7 +191,7 @@ export const elementSchema = z
     if (e.type === 'shape') return !!e.shape && e.width !== undefined && e.height !== undefined;
     if (e.type === 'region') return !!e.regionPath && !!e.width && !!e.height;
     if (e.type === 'image') return !!e.imageUrl && !!e.width && !!e.height;
-    if (['pen', 'line', 'polyline'].includes(e.type)) return (e.points?.length ?? 0) >= 4;
+    if (['pen', 'line', 'polyline', 'arrow'].includes(e.type)) return (e.points?.length ?? 0) >= 4;
     return true;
   });
 const element = elementSchema;

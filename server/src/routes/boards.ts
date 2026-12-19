@@ -1,3 +1,4 @@
+import { reserveInlineUploads, assertBoardCreation } from '../services/uploadPolicy.js';
 import { allows } from '../services/accessPolicy.js';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
@@ -68,6 +69,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = createBoardSchema.parse(req.body);
+    await assertBoardCreation(req.userId!);
     const board = await createBoard(req.userId!, data.title || 'Новая доска');
     res.status(201).json({ board });
   } catch (err) {
@@ -149,6 +151,8 @@ router.post('/:id/elements', async (req: Request, res: Response, next: NextFunct
     }
     setBoardOwner(boardId, board.ownerId);
     await getBoardElements(boardId);
+
+    await reserveInlineUploads(boardId, userId, [data.element.imageUrl]);
 
     // Применяем операцию add через in-memory хранилище
     const element = { ...data.element, createdBy: userId };

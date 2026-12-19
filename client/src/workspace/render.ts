@@ -1,3 +1,4 @@
+import { richLayout } from './richText';
 import { paintWidget } from '../boardTools/paint';
 import type { BoardElement } from '../types';
 import { bounds } from '../drawing/bounds';
@@ -17,6 +18,47 @@ const xml = (s: string) =>
 const paint = (color?: string) =>
   color && /^[a-z\d#.,()%\s-]+$/i.test(color) && !/url/i.test(color) ? color : 'none';
 
+function richSvg(el: BoardElement) {
+  return richLayout(el)
+    .ink.map(({ x, y, width, style, text }) => {
+      const rect = style.highlight
+        ? '<rect x="' +
+          x +
+          '" y="' +
+          (y - style.fontSize) +
+          '" width="' +
+          width +
+          '" height="' +
+          style.fontSize * 1.18 +
+          '" fill="' +
+          paint(style.highlight) +
+          '"/>'
+        : '';
+      return (
+        rect +
+        '<text xml:space="preserve" x="' +
+        x +
+        '" y="' +
+        y +
+        '" font-family="' +
+        xml(style.fontFamily) +
+        '" font-size="' +
+        style.fontSize +
+        '" fill="' +
+        paint(style.color) +
+        '" font-weight="' +
+        (style.bold ? 'bold' : 'normal') +
+        '" font-style="' +
+        (style.italic ? 'italic' : 'normal') +
+        '" text-decoration="' +
+        (style.underline ? 'underline' : 'none') +
+        '">' +
+        xml(text) +
+        '</text>'
+      );
+    })
+    .join('');
+}
 export function svgElement(el: BoardElement, index: number) {
   let body: string;
   if (el.widget) {
@@ -44,13 +86,16 @@ export function svgElement(el: BoardElement, index: number) {
       (el.type === 'sticky'
         ? `<rect width="${el.width ?? 160}" height="${el.height ?? 120}" fill="${paint(el.fill || '#fef0af')}"/>`
         : '') +
-      `<text xml:space="preserve" font-size="${size}" font-family="${xml(el.fontFamily || 'Arial')}" fill="${paint(el.color)}">` +
-      textLines(el)
-        .map(
-          (text, i) => `<tspan x="0" y="${size * 0.85 + i * lineHeight(el)}">${xml(text)}</tspan>`
-        )
-        .join('') +
-      '</text>';
+      (el.richText
+        ? richSvg(el)
+        : `<text xml:space="preserve" font-size="${size}" font-family="${xml(el.fontFamily || 'Arial')}" fill="${paint(el.color)}">` +
+          textLines(el)
+            .map(
+              (text, i) =>
+                `<tspan x="0" y="${size * 0.85 + i * lineHeight(el)}">${xml(text)}</tspan>`,
+            )
+            .join('') +
+          '</text>');
   } else if (el.type === 'image') {
     if (
       !el.imageUrl ||

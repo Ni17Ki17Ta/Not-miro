@@ -1,3 +1,4 @@
+import { uploadPolicySchema, uploadPolicySelect, uploadUsage } from '../services/uploadPolicy.js';
 import { Router } from 'express';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
@@ -68,6 +69,29 @@ router.get('/users', async (req, res, next) => {
     })]);
     res.json({ total, page, pageSize: 25, users: users.map((user) => ({ ...user, isAdmin: isAdminUser(user), boards: user._count.boards, _count: undefined })) });
   } catch (error) { next(error); }
+});
+
+router.get('/users/:id/limits', async (req, res, next) => {
+  try {
+    const policy = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: uploadPolicySelect,
+    });
+    if (!policy) throw new AccountError('USER_NOT_FOUND', 'Пользователь не найден', 404);
+    res.json({ ...policy, usedBytes: await uploadUsage(prisma, req.params.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+router.patch('/users/:id/limits', async (req, res, next) => {
+  try {
+    const data = uploadPolicySchema.parse(req.body);
+    const result = await prisma.user.updateMany({ where: { id: req.params.id }, data });
+    if (!result.count) throw new AccountError('USER_NOT_FOUND', 'Пользователь не найден', 404);
+    res.json({ ...data, usedBytes: await uploadUsage(prisma, req.params.id) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.patch('/users/:id/block', async (req, res, next) => {

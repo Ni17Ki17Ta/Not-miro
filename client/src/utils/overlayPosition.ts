@@ -5,7 +5,7 @@ type Anchor = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 export function useAnchoredPanel(
   panelRef: RefObject<HTMLElement>,
   anchor: (() => Anchor | undefined) | undefined,
-  placement: 'side' | 'above'
+  placement: 'side' | 'above' | 'selection',
 ) {
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -17,7 +17,7 @@ export function useAnchoredPanel(
       const { offsetWidth: width, offsetHeight: height } = panel;
       const viewport = document.documentElement;
       const edge = 8,
-        gap = 8;
+        gap = placement === 'selection' ? Math.min(42, Math.max(31, height / 2)) : 8;
       const right = viewport.clientWidth - width - edge;
       const bottom = viewport.clientHeight - height - edge;
       const x =

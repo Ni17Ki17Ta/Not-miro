@@ -1,3 +1,4 @@
+import { richLayout } from '../workspace/richText';
 import type { BoardElement } from '../types';
 import { elementBounds, type Point } from '../utils/drawing';
 import { textLines, lineHeight } from '../workspace/text';
@@ -26,8 +27,10 @@ export function bounds(el: BoardElement) {
   if (el.type === 'text' || el.type === 'sticky') {
     const lines = textLines(el),
       size = el.fontSize || 16;
-    box.width ||= lines.reduce((w, line) => Math.max(w, line.length), 1) * size * 0.75 + 10;
-    box.height = Math.max(box.height, lines.length * lineHeight(el) + 10);
+    const rich = el.richText ? richLayout(el) : null;
+    box.width ||=
+      rich?.width ?? lines.reduce((w, line) => Math.max(w, line.length), 1) * size * 0.75 + 10;
+    box.height = Math.max(box.height, (rich?.height ?? lines.length * lineHeight(el)) + 10);
   }
   if (el.rotation && el.type !== 'compass') {
     const theta = (el.rotation * Math.PI) / 180,
@@ -43,10 +46,10 @@ export function bounds(el: BoardElement) {
     box.height = h;
   }
   let pad = (el.strokeWidth || 0) * (el.lineCap === 'square' || el.brush === 'brush' ? 0.8 : 0.5);
-  if (el.type === 'arrow') pad += 12;
+  if (el.type === 'arrow' || el.shape === 'curveArrow') pad += 10 + el.strokeWidth * 1.5;
   if (el.lineStyle === 'wavy') pad += 4;
   if (el.type === 'compass' && el.showCenter) pad = Math.max(pad, 2);
-  if (el.shape === 'curve' || el.type === 'pen') {
+  if (el.shape === 'curve' || el.shape === 'curveArrow' || el.type === 'pen') {
     // Cubic control points are no further than 1/3 of the shorter leg.
     const p = el.points || [];
     let extent = 0;

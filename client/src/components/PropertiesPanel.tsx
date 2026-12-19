@@ -1,15 +1,54 @@
-import { useState } from 'react';
+import { bounds } from '../drawing';
+import { useSelectionPanel } from '../canvas/useSelectionPanel';
+import { union } from '../canvas/edit';
+import { TextControls } from './TextControls';
+import { useRef, useState } from 'react';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { useBoardStore } from '../store/board';
 import type { BoardElement, LineStyle } from '../types';
 import { editable, type Commit } from '../canvas/edit';
 
 export function PropertiesPanel({ commit, userId }: { commit: Commit; userId: string }) {
-  const [open, setOpen] = useState(false);
-  const el = useBoardStore((s) =>
-    s.selectedIds.length === 1 ? s.elements.get(s.selectedIds[0]) : undefined
-  );
-  if (!el || !editable(el, userId) || el.locked) return null;
+  const [opened, setOpened] = useState('');
+  const ref = useRef<HTMLElement>(null);
+  const selectedIds = useBoardStore((s) => s.selectedIds);
+  const elements = useBoardStore((s) => s.elements);
+  const editing = useBoardStore((s) => s.editingText);
+  const items = selectedIds.flatMap((id) => elements.get(id) ?? []);
+  const moving = useSelectionPanel(ref, items.length ? union(items.map(bounds)) : undefined);
+  if (editing || !items.length || items.some((el) => !editable(el, userId) || el.locked))
+    return null;
+  if (items.length > 1)
+    return (
+      <aside
+        ref={ref}
+        className="widget-bar selection-bar"
+        data-moving={moving}
+        aria-label="Свойства группы"
+      >
+        <span>Выделено {items.length}</span>
+        {items.some((el) => !el.widget && el.type !== 'image') && (
+          <input
+            type="color"
+            aria-label="Цвет группы"
+            title="Цвет группы"
+            defaultValue="#302e2b"
+            onChange={(event) =>
+              commit({
+                update: items
+                  .filter((el) => !el.widget && el.type !== 'image')
+                  .map((el) => ({ ...el, color: event.target.value })),
+              })
+            }
+          />
+        )}
+      </aside>
+    );
+  const el = items[0];
+  if (el.widget) return null;
+  const open = opened === el.id;
+  const setOpen = (show: boolean) => setOpened(show ? el.id : '');
+  const text = el.type === 'text' || el.type === 'sticky';
   const apply = (patch: Partial<BoardElement>) => commit({ update: [{ ...el, ...patch }] });
   const number = (
     label: string,
@@ -48,18 +87,27 @@ export function PropertiesPanel({ commit, userId }: { commit: Commit; userId: st
         key={el.id + label + value}
         type="color"
         defaultValue={/^#[0-9a-f]{6}$/i.test(value) ? value : '#302e2b'}
-        onBlur={(e) => {
-          if (e.target.value !== (e.target.defaultValue || '#302e2b')) set(e.target.value);
-        }}
+        onChange={(e) => set(e.target.value)}
       />
     </label>
   );
-  const text = el.type === 'text' || el.type === 'sticky';
   const fillable =
-    ['shape', 'rect', 'ellipse', 'triangle', 'star', 'diamond', 'region'].includes(el.type) ||
-    el.type === 'compass';
+    ['shape', 'rect', 'ellipse', 'triangle', 'star', 'diamond', 'region', 'sticky'].includes(
+      el.type,
+    ) || el.type === 'compass';
   return (
-    <aside className="board-inspector">
+    <aside ref={ref} className="widget-bar selection-bar" data-moving={moving}>
+      {text ? (
+        <>
+          <TextControls el={el} onChange={(value) => commit({ update: [value] })} />
+          <button onClick={() => useBoardStore.setState({ textRequest: el.id })}>
+            Редактировать текст
+          </button>
+        </>
+      ) : (
+        el.type !== 'image' && color('Цвет контура', el.color, (v) => apply({ color: v }))
+      )}
+      {fillable && color('Цвет заливки', el.fill ?? '', (v) => apply({ fill: v }))}
       <button
         className="btn-secondary inspector-trigger"
         title="Свойства объекта"
@@ -70,11 +118,9 @@ export function PropertiesPanel({ commit, userId }: { commit: Commit; userId: st
         <SlidersHorizontal size={17} /> <span>Свойства</span>
       </button>
       {open && (
-        <div className="inspector-panel">
+        <div className="inspector-panel selection-details">
           <header>
-            <strong>
-              {el.type === 'compass' ? 'Циркуль' : text ? 'Текст' : 'Свойства объекта'}
-            </strong>
+            <strong>{el.type === 'compass' ? 'Циркуль' : 'Свойства объекта'}</strong>
             <button
               className="icon-btn"
               aria-label="Закрыть свойства"
@@ -84,9 +130,10 @@ export function PropertiesPanel({ commit, userId }: { commit: Commit; userId: st
             </button>
           </header>
           <div className="inspector-fields">
-            {el.type !== 'image' &&
+            {!text &&
+              el.type !== 'image' &&
               el.type !== 'region' &&
-              color(text ? 'Цвет текста' : 'Контур', el.color, (v) => apply({ color: v }))}
+              color('Контур', el.color, (v) => apply({ color: v }))}
             {!text && !['image', 'region'].includes(el.type) && (
               <>
                 {number('Толщина, px', el.strokeWidth, 1, 200, (v) => apply({ strokeWidth: v }))}
@@ -113,22 +160,6 @@ export function PropertiesPanel({ commit, userId }: { commit: Commit; userId: st
                 <button className="btn-secondary" onClick={() => apply({ fill: 'transparent' })}>
                   Убрать заливку
                 </button>
-              </>
-            )}
-            {text && (
-              <>
-                <label>
-                  Шрифт
-                  <select
-                    value={el.fontFamily ?? 'Arial'}
-                    onChange={(e) => apply({ fontFamily: e.target.value })}
-                  >
-                    {['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana'].map((f) => (
-                      <option key={f}>{f}</option>
-                    ))}
-                  </select>
-                </label>
-                {number('Размер текста', el.fontSize ?? 16, 6, 300, (v) => apply({ fontSize: v }))}
               </>
             )}
             {number('Поворот, °', el.rotation ?? 0, -360, 360, (v) => apply({ rotation: v }), 0.01)}

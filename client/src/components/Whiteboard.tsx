@@ -1,3 +1,8 @@
+import { moveByWheel } from '../canvas/wheel';
+import { TextControls } from './TextControls';
+import { replaceText } from '../workspace/richText';
+import type { TextRange } from '../workspace/richText';
+import { diceDuration, wheelDuration } from '../../../server/src/socket/gameTiming';
 import { getSocket } from '../socket/client';
 import { contents, day, formats, timelineScale } from '../boardTools/model';
 import { useEffect, useRef, useState } from 'react';
@@ -73,6 +78,25 @@ export function Whiteboard({
   const [rotating, setRotating] = useState(false);
   const [hint, setHint] = useState('');
   const [text, setText] = useState<El | null>(null);
+  const [textRange, setTextRange] = useState<TextRange>({ start: 0, end: 0 });
+  const textArea = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<HTMLElement>(null);
+  const beforeInput = useRef<TextRange>();
+  const request = useBoardStore((s) => s.textRequest);
+  useEffect(() => {
+    if (!request) return;
+    const target = state().elements.get(request);
+    useBoardStore.setState({ textRequest: undefined });
+    if (target && editable(target, userId) && !target.locked) {
+      setTextRange({ start: 0, end: 0 });
+      setText(target);
+    }
+  }, [request, userId]);
+  useEffect(() => {
+    if (!text) return;
+    useBoardStore.setState({ editingText: true });
+    return () => useBoardStore.setState({ editingText: false });
+  }, [text?.id]);
   const gesture = useRef<Gesture | null>(null),
     pattern = useRef<Pattern | null>(null);
   const hover = useRef<Point | null>(null),
@@ -125,13 +149,15 @@ export function Whiteboard({
       objects.some(({ widget }) => {
         const now = Date.now();
         return (
-          ((widget?.kind === 'dice' || widget?.kind === 'wheel') && now - widget.rolledAt < 950) ||
+          ((widget?.kind === 'dice' || widget?.kind === 'wheel') &&
+            now - widget.rolledAt < (widget.kind === 'dice' ? diceDuration : wheelDuration)) ||
           (widget?.kind === 'flip' && now - (widget.flippedAt ?? 0) < 320)
         );
       })
     )
       refresh();
-    drawObjects(ctx, text ? objects.filter((e) => e.id !== text.id) : objects, v, w, h, refresh);
+    if (text && text.text?.trim()) objects = [...objects.filter((e) => e.id !== text.id), text];
+    drawObjects(ctx, objects, v, w, h, refresh);
     if (g?.kind === 'draw') drawObjects(ctx, [g.element], v, w, h, refresh);
     const staged = pattern.current;
     if (staged) {
@@ -172,12 +198,15 @@ export function Whiteboard({
           const a = screen(point, v);
           ctx.beginPath();
           if (name === 'rotate') {
-            ctx.arc(a.x, a.y, 7, -0.85, Math.PI * 1.67);
+            ctx.fillStyle = '#fffdf8';
+            ctx.arc(a.x, a.y, 11, 0, Math.PI * 2);
+            ctx.fill();
             ctx.stroke();
             ctx.beginPath();
-            ctx.moveTo(a.x + 4, a.y - 9);
+            ctx.arc(a.x, a.y, 6, 0.15, Math.PI * 1.75);
+            ctx.moveTo(a.x + 1, a.y - 4);
             ctx.lineTo(a.x + 5, a.y - 4);
-            ctx.lineTo(a.x + 10, a.y - 6);
+            ctx.lineTo(a.x + 5, a.y - 8);
             ctx.stroke();
             continue;
           }
@@ -263,20 +292,10 @@ export function Whiteboard({
     media.addEventListener('change', refresh);
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (activePointer.current !== undefined) return;
       const p = position(e),
-        s = state(),
-        delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      s.setViewport((v) =>
-        zoomAt(
-          v,
-          p,
-          Math.max(
-            0.1,
-            v.scale *
-              Math.exp(-Math.max(-180, Math.min(180, delta)) * 0.002 * s.personal.zoomSensitivity)
-          )
-        )
-      );
+        s = state();
+      s.setViewport((v) => moveByWheel(v, p, e, canvas.clientHeight, s.personal.zoomSensitivity));
     };
     canvas.addEventListener('wheel', wheel, { passive: false });
     refresh();
@@ -288,7 +307,7 @@ export function Whiteboard({
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
-  }, [text?.id, userId]);
+  }, [text, userId]);
   useEffect(
     () => () => {
       clearTimeout(hold.current);
@@ -299,10 +318,12 @@ export function Whiteboard({
   useEffect(() => {
     pattern.current = null;
     gesture.current = null;
+    if (state().transforming || state().previewFiles)
+      useBoardStore.setState({ transforming: false, previewFiles: undefined });
     setHint(
       tool === 'compass'
         ? compassPrompts[0]
-        : tool === 'shape' && ['polyline', 'curve'].includes(shape)
+        : tool === 'shape' && ['polyline', 'curve', 'curveArrow'].includes(shape)
           ? 'Укажите первую точку'
           : ''
     );
@@ -544,7 +565,8 @@ export function Whiteboard({
     else if (s.tool === 'select') {
       const picked = selection(),
         h = Object.entries(handles(picked, s.viewport.scale)).find(
-          ([, point]) => distance(from, point) < 14 / s.viewport.scale
+          ([name, point]) =>
+            distance(from, point) < (name === 'rotate' ? 18 : 11) / s.viewport.scale,
         );
       if (h && editable(picked[0], userId))
         gesture.current = {
@@ -610,7 +632,7 @@ export function Whiteboard({
       s.tool === 'bucket' ||
       s.tool === 'compass' ||
       s.tool === 'polyline' ||
-      (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape))
+      (s.tool === 'shape' && ['polyline', 'curve', 'curveArrow'].includes(s.options.shape))
     )
       gesture.current = null;
     else if (s.tool === 'pen') {
@@ -627,7 +649,7 @@ export function Whiteboard({
       gesture.current = { kind: 'draw', start: from, element };
     } else {
       const k = s.tool === 'shape' ? s.options.shape : s.tool;
-      const type = k === 'line' || k === 'wavy' ? 'line' : 'shape';
+      const type = k === 'lineArrow' ? 'arrow' : k === 'line' || k === 'wavy' ? 'line' : 'shape';
       const element = {
         ...baseElement(p, userId, type),
         shape: k,
@@ -679,6 +701,12 @@ export function Whiteboard({
       pattern.current.hover = p;
       pattern.current.shift = e.shiftKey;
     }
+    if (
+      (g?.kind === 'move' || g?.kind === 'handle' || g?.kind === 'timeline') &&
+      distance(g.start, p) > 2 / s.viewport.scale &&
+      !s.transforming
+    )
+      useBoardStore.setState({ transforming: true });
     if (g?.kind === 'pan')
       s.setViewport({ ...g.view, x: g.view.x + at.x - g.start.x, y: g.view.y + at.y - g.start.y });
     if (g?.kind === 'move' && distance(g.start, p) > 2 / s.viewport.scale)
@@ -709,6 +737,13 @@ export function Whiteboard({
         : g.item;
     }
     if (g?.kind === 'handle') g.preview = transform(g.item, g.handle, p, g.start, e.shiftKey);
+    if (g?.kind === 'move' || g?.kind === 'handle') {
+      const preview = (g.kind === 'move' ? g.preview : [g.preview]).filter(
+        (item) => item.widget?.kind === 'file',
+      );
+      if (preview.length)
+        useBoardStore.setState({ previewFiles: new Map(preview.map((item) => [item.id, item])) });
+    }
     if (g?.kind === 'box' || g?.kind === 'area' || g?.kind === 'text') g.end = p;
     if (
       g?.kind === 'erase' &&
@@ -745,6 +780,8 @@ export function Whiteboard({
     if (e.pointerType === 'touch' && penPointer.current !== undefined) return;
     if (penPointer.current === e.pointerId) penPointer.current = undefined;
     clearTimeout(hold.current);
+    if (state().transforming || state().previewFiles)
+      useBoardStore.setState({ transforming: false, previewFiles: undefined });
     fingers.current.delete(e.pointerId);
     if (suppress.current) {
       if (!fingers.current.size) {
@@ -852,7 +889,7 @@ export function Whiteboard({
       }
       if (
         el.type === 'pen' ||
-        (el.type === 'line' && (el.points?.length ?? 0) >= 4) ||
+        ((el.type === 'line' || el.type === 'arrow') && (el.points?.length ?? 0) >= 4) ||
         ((el.width ?? 0) > 1 && (el.height ?? 0) > 1)
       )
         if (commit({ add: [el] }) && el.widget?.kind === 'frame') {
@@ -862,6 +899,7 @@ export function Whiteboard({
     }
     if (g?.kind === 'text') {
       const b = dragBounds(g.start, g.end);
+      setTextRange({ start: 0, end: 0 });
       setText({
         ...baseElement(b, userId, 'text'),
         ...b,
@@ -879,12 +917,12 @@ export function Whiteboard({
       (s.role === 'owner' || s.role === 'editor') &&
       (s.tool === 'compass' ||
         s.tool === 'polyline' ||
-        (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape)))
+        (s.tool === 'shape' && ['polyline', 'curve', 'curveArrow'].includes(s.options.shape)))
     )
       stagePattern(snap(p, e.altKey), e.shiftKey);
     if (
       s.tool === 'select' ||
-      (s.tool === 'shape' && ['polyline', 'curve'].includes(s.options.shape))
+      (s.tool === 'shape' && ['polyline', 'curve', 'curveArrow'].includes(s.options.shape))
     ) {
       const prev = lastTap.current,
         el = s.tool === 'select' ? pick(items(), p, 4 / s.viewport.scale) : undefined;
@@ -897,8 +935,10 @@ export function Whiteboard({
           (el.type === 'text' || el.type === 'sticky') &&
           editable(el, userId) &&
           !el.locked
-        )
+        ) {
+          setTextRange({ start: 0, end: 0 });
           setText(el);
+        }
         lastTap.current = undefined;
       } else lastTap.current = { at: now, p: at, id: el?.id };
     }
@@ -906,13 +946,30 @@ export function Whiteboard({
   }
   function finishText() {
     if (!text) return;
-    if (text.text?.trim())
-      commit(state().elements.has(text.id) ? { update: [text] } : { add: [text] });
+    if (
+      text.text?.trim() &&
+      commit(state().elements.has(text.id) ? { update: [text] } : { add: [text] })
+    ) {
+      state().setTool('select');
+      state().setSelected(text.id);
+    }
     setText(null);
     surface.current?.focus({ preventScroll: true });
   }
   const view = useBoardStore((s) => s.viewport);
   const textPoint = text && screen(text, view);
+  useEffect(() => {
+    if (!text) return;
+    const close = (event: PointerEvent) => {
+      if (!editor.current?.contains(event.target as Node)) finishText();
+    };
+    window.addEventListener('pointerdown', close, true);
+    return () => window.removeEventListener('pointerdown', close, true);
+  }, [text]);
+  const readRange = (area: HTMLTextAreaElement) => ({
+    start: area.selectionStart,
+    end: area.selectionEnd,
+  });
   return (
     <>
       <canvas
@@ -975,30 +1032,58 @@ export function Whiteboard({
         </div>
       )}
       {text && textPoint && (
-        <textarea
-          className="board-text-edit"
-          autoFocus
-          aria-label="Текст на доске"
+        <section
+          ref={editor}
+          className="inline-text-editor"
           style={{
-            left: Math.max(4, Math.min(innerWidth - 134, textPoint.x)),
-            top: Math.max(4, Math.min(innerHeight - 100, textPoint.y)),
-            width: Math.min(innerWidth - 12, Math.max(130, (text.width ?? 200) * view.scale)),
-            fontSize: (text.fontSize ?? 16) * view.scale,
-            fontFamily: text.fontFamily,
-            color: text.color,
+            left: Math.max(8, Math.min(innerWidth - 440, textPoint.x)),
+            top: Math.max(
+              55,
+              Math.min(innerHeight - 184, textPoint.y + bounds(text).height * view.scale + 12),
+            ),
           }}
-          value={text.text}
-          maxLength={20000}
-          onChange={(e) => setText({ ...text, text: e.target.value })}
-          onBlur={finishText}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape') {
+              event.preventDefault();
               setText(null);
             }
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) finishText();
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              finishText();
+            }
           }}
-        />
+        >
+          <TextControls el={text} range={textRange} onChange={(next) => setText(next)} />
+          <textarea
+            ref={textArea}
+            key={text.id}
+            autoFocus
+            aria-label="Текст на доске"
+            value={text.text ?? ''}
+            maxLength={20000}
+            onSelect={(event) => setTextRange(readRange(event.currentTarget))}
+            onKeyDown={(event) => {
+              beforeInput.current = readRange(event.currentTarget);
+            }}
+            onBeforeInput={(event) => {
+              beforeInput.current = readRange(event.currentTarget);
+            }}
+            onChange={(event) => {
+              setText(replaceText(text, event.target.value, beforeInput.current));
+              beforeInput.current = undefined;
+              setTextRange(readRange(event.currentTarget));
+            }}
+          />
+          <div className="widget-row">
+            <button type="button" onClick={() => setText(null)}>
+              Отмена
+            </button>
+            <button type="button" className="btn-primary" onClick={finishText}>
+              Сохранить текст
+            </button>
+          </div>
+        </section>
       )}
     </>
   );

@@ -17,6 +17,10 @@ export interface BoardStore {
   personal: PersonalSettings;
   options: ToolOptions;
   ready: boolean;
+  transforming: boolean;
+  editingText: boolean;
+  textRequest?: string;
+  previewFiles?: Map<string, BoardElement>;
   setOptions:(options:Partial<ToolOptions>)=>void;
   setPersonal:(personal:Partial<PersonalSettings>)=>void;
   loadPersonal:(userId:string)=>void;
@@ -96,6 +100,8 @@ function apply(state:BoardStore, ops:Operation[]){
 export const useBoardStore = create<BoardStore>((set, get) => ({
   frameFormat: 'free', role: 'owner', permissions: defaultPermissions,
   elements: new Map(),
+  transforming: false,
+  editingText: false,
   ready:false, settings:defaultSettings, personal:defaultPersonal, options:initialOptions,
   setOptions: patch=>set(s=>switchPreset(s,s.tool,patch)),
   setPersonal: patch=>set(s=>{
@@ -239,11 +245,24 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
 
   resetHistory: () => set({ history: [], future: [] }),
 
-  resetBoard: () => set({
-    tool:'select',settings:defaultSettings,ready:false,
-    role: 'viewer', permissions: defaultPermissions,
-    elements: new Map(), selectedId: null, selectedIds: [], cursors: new Map(),
-    participants: [], history: [], future: [], isOwner: false,
-    viewport: { x: 0, y: 0, scale: 1 },
-  }),
+  resetBoard: () =>
+    set({
+      tool: 'select',
+      settings: defaultSettings,
+      ready: false,
+      transforming: false,
+      editingText: false,
+      previewFiles: undefined,
+      role: 'viewer',
+      permissions: defaultPermissions,
+      elements: new Map(),
+      selectedId: null,
+      selectedIds: [],
+      cursors: new Map(),
+      participants: [],
+      history: [],
+      future: [],
+      isOwner: false,
+      viewport: { x: 0, y: 0, scale: 1 },
+    }),
 }));

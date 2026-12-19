@@ -1,3 +1,4 @@
+import { Dialog } from '../workspace/Dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
@@ -66,7 +67,125 @@ function ConfirmAction({ action, busy, onClose, onConfirm }: { action: Action; b
   </dialog>;
 }
 
+type Limits = {
+  maxUploadMiB: number;
+  totalUploadMiB: number | null;
+  uploadsEnabled: boolean;
+  boardsEnabled: boolean;
+  usedBytes: number;
+};
+function AccountLimits({ user, onClose }: { user: AdminUser; onClose: () => void }) {
+  const [record, setRecord] = useState<Limits>(),
+    [max, setMax] = useState('10'),
+    [total, setTotal] = useState('');
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  const path = '/admin/users/' + user.id + '/limits';
+  useEffect(() => {
+    const controller = new AbortController();
+    void api
+      .get<Limits>(path, { signal: controller.signal })
+      .then(({ data }) => {
+        setRecord(data);
+        setMax(String(data.maxUploadMiB));
+        setTotal(data.totalUploadMiB === null ? '' : String(data.totalUploadMiB));
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(getErrorMessage(e));
+      });
+    return () => controller.abort();
+  }, [path]);
+  return (
+    <Dialog title={'Лимиты и функции · ' + user.name} onClose={onClose} busy={busy}>
+      {error && (
+        <p role="alert" className="ws-error">
+          {error}
+        </p>
+      )}
+      {!record && !error && <p role="status">Загрузка настроек…</p>}
+      {record && (
+        <form
+          className="account-limits"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError('');
+            try {
+              await api.patch(path, {
+                maxUploadMiB: Number(max),
+                totalUploadMiB: total === '' ? null : Number(total),
+                uploadsEnabled: record.uploadsEnabled,
+                boardsEnabled: record.boardsEnabled,
+              });
+              onClose();
+            } catch (error) {
+              setError(getErrorMessage(error));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <p>
+            Занято{' '}
+            {(record.usedBytes / (1024 * 1024)).toLocaleString('ru-RU', {
+              maximumFractionDigits: 2,
+            })}{' '}
+            МиБ оригиналами и вставленными изображениями.
+          </p>
+          <label className="ws-field">
+            Максимальный размер одного файла, МиБ
+            <input
+              required
+              type="number"
+              min={1}
+              max={10}
+              value={max}
+              onChange={(event) => setMax(event.target.value)}
+            />
+          </label>
+          <label className="ws-field">
+            Общий объём вложений пользователя, МиБ
+            <input
+              type="number"
+              min={0}
+              max={100000}
+              placeholder="Без лимита"
+              value={total}
+              onChange={(event) => setTotal(event.target.value)}
+            />
+          </label>
+          <label className="ws-check">
+            <input
+              type="checkbox"
+              checked={record.uploadsEnabled}
+              onChange={(event) => setRecord({ ...record, uploadsEnabled: event.target.checked })}
+            />
+            Загрузка файлов и вставка изображений
+          </label>
+          <label className="ws-check">
+            <input
+              type="checkbox"
+              checked={record.boardsEnabled}
+              onChange={(event) => setRecord({ ...record, boardsEnabled: event.target.checked })}
+            />
+            Создание, импорт и дублирование досок
+          </label>
+          <div className="widget-row">
+            <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>
+              Отмена
+            </button>
+            <button className="btn-primary" disabled={busy}>
+              Сохранить
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
 export default function Admin() {
+  const [limitsUser, setLimitsUser] = useState<AdminUser>();
   const user = useAuthStore((s) => s.user);
   const [stats, setStats] = useState<Overview | null>(null);
   const [active, setActive] = useState<Online | null>(null);
@@ -150,6 +269,7 @@ export default function Admin() {
         <tbody>{users?.users.map((person) => <tr key={person.id}><td><strong>{person.name}</strong><br /><span>{person.email}</span></td>
           <td>{dateTime(person.createdAt)}</td><td>{person.boards}</td><td><span className={`admin-badge ${person.blockedAt ? 'blocked' : ''}`}>{person.isAdmin ? 'Администратор' : person.blockedAt ? 'Заблокирован' : 'Обычный'}</span></td>
           <td>{person.isAdmin ? <span className="admin-muted">Аккаунт защищён</span> : <div className="admin-actions">
+            <button className="btn-secondary" onClick={() => setLimitsUser(person)}>Лимиты и функции</button>
             <button className="btn-secondary" disabled={busy || loadingUsers} onClick={() => setAction({ kind: person.blockedAt ? 'unblock' : 'block', user: person })}>{person.blockedAt ? 'Разблокировать' : 'Блокировать'}</button>
             <button className="btn-danger" disabled={busy || loadingUsers} onClick={() => void openDelete(person)}>Удалить</button></div>}</td></tr>)}</tbody>
       </table></div>
@@ -158,6 +278,9 @@ export default function Admin() {
         <span>Страница {page} из {Math.max(1, Math.ceil((users?.total ?? 0) / 25))}</span>
         <button className="btn-secondary" disabled={!users || page * 25 >= users.total || loadingUsers} onClick={() => setPage((n) => n + 1)}>Далее</button></div>
     </section>
+    {limitsUser && (
+      <AccountLimits key={limitsUser.id} user={limitsUser} onClose={() => setLimitsUser(undefined)} />
+    )}
     {action && <ConfirmAction key={`${action.kind}:${action.user.id}`} action={action} busy={busy} onClose={() => setAction(null)} onConfirm={(email) => void confirm(email)} />}
   </div></main>;
 }

@@ -42,7 +42,15 @@ export const widgetSchema = z.discriminatedUnion('kind', [
     direction: z.enum(['none', 'end', 'both', 'start']),
   }),
   z.object({ kind: z.literal('document'), title: caption, body: text }),
-  z.object({ kind: z.literal('mind'), title: caption, parent: id.optional() }),
+  z.object({
+    kind: z.literal('mind'),
+    title: caption,
+    parent: id.optional(),
+    branchColor: z
+      .string()
+      .regex(/^#[0-9a-f]{6}$/i)
+      .optional(),
+  }),
   z.object({
     kind: z.literal('task'),
     title: caption,
@@ -98,6 +106,14 @@ export const widgetSchema = z.discriminatedUnion('kind', [
     back: text,
     flipped: z.boolean(),
     flippedAt: z.number().int().nonnegative().optional(),
+    frontColor: z
+      .string()
+      .regex(/^#[0-9a-f]{6}$/i)
+      .optional(),
+    backColor: z
+      .string()
+      .regex(/^#[0-9a-f]{6}$/i)
+      .optional(),
   }),
   z.object({
     kind: z.literal('dice'),
@@ -111,6 +127,7 @@ export const widgetSchema = z.discriminatedUnion('kind', [
       z.literal(100),
     ]),
     result: z.number().int().min(1).max(100),
+    previousResult: z.number().int().min(1).max(100).optional(),
     rolledAt: z.number().int().nonnegative(),
   }),
   z.object({

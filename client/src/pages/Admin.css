@@ -72,3 +72,5 @@
   .admin-confirm { padding: 20px; }
   .admin-pagination { justify-content: center; gap: 8px; }
 }
+
+.account-limits { display:grid; gap:12px; }

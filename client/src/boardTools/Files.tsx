@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSelectionPanel } from '../canvas/useSelectionPanel';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -24,7 +25,6 @@ import type { BoardElement } from '../types';
 import { mimeFor, makePreviews, renderPdfPages } from './previews';
 import { bounds } from '../drawing';
 import { Dialog } from '../workspace/Dialog';
-import { useAnchoredPanel } from '../utils/overlayPosition';
 import { splitAttachmentName } from '../../../server/src/services/attachmentName';
 import { isAxiosError } from 'axios';
 
@@ -216,10 +216,12 @@ export async function embedFilePreviews(
 }
 export function FilePreviews({ boardId, invite }: { boardId: string; invite?: string }) {
   const elements = useBoardStore((s) => s.elements),
-    view = useBoardStore((s) => s.viewport);
+    view = useBoardStore((s) => s.viewport),
+    previewFiles = useBoardStore((s) => s.previewFiles);
   return (
     <div className="file-previews">
-      {[...elements.values()].flatMap((el) => {
+      {[...elements.values()].flatMap((original) => {
+        const el = previewFiles?.get(original.id) ?? original;
         const f = el.widget;
         if (f?.kind !== 'file' || !f.preview || !f.total) return [];
         const parent = el.frameId && elements.get(el.frameId)?.widget;
@@ -452,16 +454,9 @@ export function FileBar({
   canDownload: boolean;
   onMenu: (p: { x: number; y: number }) => void;
 }) {
-  const view = useBoardStore((s) => s.viewport);
   const f = el.widget,
     bar = useRef<HTMLDivElement>(null);
-  const box = bounds(el);
-  const anchor = useCallback(() => {
-    const a = screen(box, view),
-      b = screen({ x: box.x + box.width, y: box.y + box.height }, view);
-    return { left: a.x, top: a.y, right: b.x, bottom: b.y };
-  }, [box, view]);
-  useAnchoredPanel(bar, anchor, 'above');
+  const moving = useSelectionPanel(bar, bounds(el));
   const [busy, setBusy] = useState(''),
     [media, setMedia] = useState(''),
     [reader, showReader] = useState(false),
@@ -589,7 +584,7 @@ export function FileBar({
     }
   }
   return (
-    <div ref={bar} className="widget-bar file-bar">
+    <div ref={bar} className="widget-bar file-bar selection-bar" data-moving={moving}>
       <FileNameField
         name={f.title}
         editable={edit}

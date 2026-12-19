@@ -18,6 +18,10 @@ model User {
   createdAt DateTime @default(now())
   blockedAt DateTime?
   sessionVersion Int @default(0)
+  maxUploadMiB Int @default(10)
+  totalUploadMiB Int?
+  uploadsEnabled Boolean @default(true)
+  boardsEnabled Boolean @default(true)
   presence Presence[]
 }
 
@@ -67,6 +71,7 @@ model Board {
   members         BoardMember[]
   linkVisits      BoardLinkVisit[]
   assets          BoardFile[]
+  inlineUploads   BoardInlineUpload[]
   elements        String   @default("[]")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -102,8 +107,11 @@ model BoardFile {
   name String
   mime String
   content Bytes
+  byteSize Int @default(0)
+  uploadedBy String
   previews BoardFilePage[]
   @@index([boardId])
+  @@index([uploadedBy])
 }
 model BoardFilePage {
   fileId String
@@ -112,4 +120,14 @@ model BoardFilePage {
   file BoardFile @relation(fields:[fileId], references:[id], onDelete:Cascade)
   content Bytes
   @@id([fileId, revision, page])
+}
+
+model BoardInlineUpload {
+  boardId String
+  digest String
+  uploadedBy String
+  byteSize Int
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  @@id([boardId,digest])
+  @@index([uploadedBy])
 }

@@ -1,3 +1,4 @@
+import { richParagraphs } from './richText';
 import type { BoardElement } from '../types';
 import { printSize, type ExportOptions } from './plan';
 import type { ISectionOptions } from 'docx';
@@ -84,7 +85,23 @@ export async function makeDocument(
       new Paragraph({ children: [new TextRun({ text: 'Текст с доски', bold: true, size: 32 })] }),
     ];
     for (const el of texts.sort((a, b) => a.y - b.y || a.x - b.x)) {
-      for (const line of el.text!.split(/\r?\n/)) children.push(new Paragraph({ text: line }));
+      for (const { paragraph, prefix, parts } of richParagraphs(el)) {
+        const runs = parts.map(
+          ({ text, style }) =>
+            new TextRun({
+              text,
+              font: style.fontFamily,
+              size: Math.round(style.fontSize * 1.5),
+              color: /^#[0-9a-f]{6}$/i.test(style.color) ? style.color.slice(1) : undefined,
+              bold: style.bold,
+              italics: style.italic,
+              underline: style.underline ? {} : undefined,
+              shading: style.highlight ? { fill: style.highlight.slice(1) } : undefined,
+            }),
+        );
+        if (prefix) runs.unshift(new TextRun(prefix));
+        children.push(new Paragraph({ alignment: paragraph.align ?? 'left', children: runs }));
+      }
     }
     sections.push({ properties, children });
   }

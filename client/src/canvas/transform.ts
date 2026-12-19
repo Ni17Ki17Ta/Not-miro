@@ -1,6 +1,6 @@
 import { connectorPoints } from '../boardTools/model';
 import type { BoardElement as El } from '../types';
-import { bounds, aspect } from '../drawing';
+import { bounds, aspect, localPoint } from '../drawing';
 import { dragBounds, type Point } from '../utils/drawing';
 import { state } from './edit';
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -35,6 +35,19 @@ export function handles(items: El[], scale: number): Record<string, Point> {
     };
   }
   const b = bounds(e);
+  if ((e.shape === 'lineArrow' || e.shape === 'curveArrow') && e.points) {
+    const theta = ((e.rotation ?? 0) * Math.PI) / 180,
+      c = Math.cos(theta),
+      s = Math.sin(theta);
+    const points: Record<string, Point> = { rotate: { x: b.x + b.width / 2, y: b.y - 16 / scale } };
+    for (let i = 0; i < e.points.length; i += 2) {
+      if (e.points.length > 24 && i > 0 && i < e.points.length - 2) continue;
+      const x = e.points[i],
+        y = e.points[i + 1];
+      points['vertex-' + i] = { x: e.x + x * c - y * s, y: e.y + x * s + y * c };
+    }
+    return points;
+  }
   return {
     'resize-tl': { x: b.x, y: b.y },
     'resize-tr': { x: b.x + b.width, y: b.y },
@@ -42,7 +55,7 @@ export function handles(items: El[], scale: number): Record<string, Point> {
     'resize-br': { x: b.x + b.width, y: b.y + b.height },
     ...(e.widget?.kind === 'frame'
       ? {}
-      : { rotate: { x: b.x + b.width / 2, y: b.y - 26 / scale } }),
+      : { rotate: { x: b.x + b.width / 2, y: b.y - 16 / scale } }),
   };
 }
 export function transform(e: El, handle: string, p: Point, from: Point, shift: boolean): El {
@@ -68,6 +81,14 @@ export function transform(e: El, handle: string, p: Point, from: Point, shift: b
     if (handle === 'start')
       return { ...e, startAngle: a, sweepAngle: sweep(a, start + (e.sweepAngle ?? 360)) };
     return { ...e, sweepAngle: sweep(start, a) };
+  }
+  if (handle.startsWith('vertex-') && e.points) {
+    const i = Number(handle.slice(7)),
+      point = localPoint(e, p),
+      points = [...e.points];
+    points[i] = point.x;
+    points[i + 1] = point.y;
+    return { ...e, points };
   }
   if (handle === 'rotate') {
     const box = bounds(e),
@@ -134,7 +155,7 @@ export function baseElement(p: Point, user: string, type: El['type']): El {
   };
 }
 export function stretch(el: El, p: Point, from: Point, shift: boolean) {
-  if (el.type === 'line') {
+  if (el.type === 'line' || el.type === 'arrow') {
     const q = shift ? polar(from, distance(from, p), angle(from, p, true)) : p;
     return { ...el, points: [0, 0, q.x - from.x, q.y - from.y] };
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import { api } from '../api/client';
+import { api, getErrorMessage } from '../api/client';
 import { useBoardStore } from '../store/board';
 import { isEditableTarget } from '../utils/dom';
 import type { BoardElement } from '../types';
@@ -75,7 +75,7 @@ export function useImageInsertion(boardId: string, userId: string, pointer: RefO
       store.setTool('select');
       store.setSelected(saved.id);
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Не удалось вставить картинку');
+      alert(getErrorMessage(error));
     }
   }, [boardId, userId, pointer, inviteToken]);
 

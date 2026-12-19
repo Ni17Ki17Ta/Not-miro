@@ -1,3 +1,4 @@
+import { paintRichText, richLayout } from '../workspace/richText';
 import { paintConnector, paintMindEdges, paintWidget } from '../boardTools/paint';
 import { shown, connectorPoints } from '../boardTools/model';
 import type { BoardElement as El } from '../types';
@@ -41,7 +42,8 @@ function paint(c: CanvasRenderingContext2D, e: El, refresh: () => void) {
     c.fillStyle = e.color;
     c.font = (e.fontSize || 16) + 'px ' + (e.fontFamily || 'Arial');
     c.textBaseline = 'top';
-    textLines(e).forEach((line, i) => c.fillText(line, 0, i * lineHeight(e)));
+    if (e.richText) paintRichText(c, e);
+    else textLines(e).forEach((line, i) => c.fillText(line, 0, i * lineHeight(e)));
   } else {
     c.lineJoin = 'round';
     for (const p of paths(e)) {
@@ -203,7 +205,10 @@ export function pick(items: El[], p: Point, margin: number, fillOnly = false) {
         y <=
           (el.type === 'image'
             ? (el.height ?? 0)
-            : Math.max(el.height ?? 0, lineHeight(el) * textLines(el).length)) +
+            : Math.max(
+                el.height ?? 0,
+                el.richText ? richLayout(el).height : lineHeight(el) * textLines(el).length,
+              )) +
             margin
       )
         return el;

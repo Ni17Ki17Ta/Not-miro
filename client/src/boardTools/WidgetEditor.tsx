@@ -1,6 +1,10 @@
+import { useSelectionPanel } from '../canvas/useSelectionPanel';
+import { bounds } from '../drawing';
+import { diceMotionDuration } from './dice';
+import { diceDuration, wheelDuration } from '../../../server/src/socket/gameTiming';
 import { getSocket } from '../socket/client';
 import { allows } from '../../../server/src/services/accessPolicy';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Eye,
@@ -530,33 +534,31 @@ export function WidgetBar({
   activate: () => void;
   onMenu: (p: { x: number; y: number }) => void;
 }) {
-  const view = useBoardStore((s) => s.viewport);
+  const ref = useRef<HTMLDivElement>(null);
+  const moving = useSelectionPanel(ref, bounds(el));
   const data = el.widget!;
-  const point = screen(el, view);
   const edit = editable(el, userId) && !el.locked;
   const set = (patch: Partial<Widget>) =>
     commit({ update: [{ ...el, widget: { ...data, ...patch } as Widget }] });
   const [now, setNow] = useState(Date.now);
+  const duration = data.kind === 'dice' ? diceDuration : wheelDuration;
+  const visibleDuration = data.kind === 'dice' ? diceMotionDuration() : wheelDuration;
   const rolledAt = data.kind === 'dice' || data.kind === 'wheel' ? data.rolledAt : 0;
   useEffect(() => {
     if (!rolledAt) return;
     setNow(Date.now());
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(10, rolledAt + 950 - Date.now()));
-    return () => clearTimeout(timer);
-  }, [rolledAt]);
-  const rolling = now < rolledAt + 900;
+    const timers = [duration, visibleDuration].map((ms) =>
+      setTimeout(() => setNow(Date.now()), Math.max(10, rolledAt + ms - Date.now())),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [rolledAt, duration, visibleDuration]);
+  const rolling = now < rolledAt + duration;
   const roll = () => {
-    if (!edit || Date.now() < rolledAt + 900) return;
+    if (!edit || Date.now() < rolledAt + duration) return;
     getSocket().emit('roll-widget', el.id);
   };
   return (
-    <div
-      className="widget-bar"
-      style={{
-        left: Math.max(14, Math.min(innerWidth - 40, point.x)),
-        top: Math.max(66, Math.min(innerHeight - 100, point.y - (data.kind === 'frame' ? 82 : 53))),
-      }}
-    >
+    <div className="widget-bar selection-bar" ref={ref} data-moving={moving}>
       {data.kind === 'frame' && (
         <>
           <select
@@ -610,7 +612,7 @@ export function WidgetBar({
             {data.kind === 'dice' ? 'Бросить' : 'Крутить'}
           </button>
           <output>
-            {rolling
+            {now < rolledAt + visibleDuration
               ? '…'
               : data.kind === 'dice'
                 ? 'Итог ' + data.result
@@ -660,6 +662,62 @@ export function WidgetBar({
         'flip',
       ].includes(data.kind) && (
         <button onClick={activate}>{edit ? 'Редактировать' : 'Открыть'}</button>
+      )}
+      {data.kind === 'flip' && (
+        <>
+          <input
+            type="color"
+            aria-label="Фон лицевой стороны"
+            title="Фон лицевой стороны"
+            disabled={!edit}
+            value={data.frontColor ?? (el.fill?.startsWith('#') ? el.fill : '#fffdfb')}
+            onChange={(e) => set({ frontColor: e.target.value })}
+          />
+          <input
+            type="color"
+            aria-label="Фон обратной стороны"
+            title="Фон обратной стороны"
+            disabled={!edit}
+            value={data.backColor ?? (el.fill?.startsWith('#') ? el.fill : '#fffdfb')}
+            onChange={(e) => set({ backColor: e.target.value })}
+          />
+        </>
+      )}
+      {['mind', 'document', 'task', 'kanban', 'timeline', 'table', 'embed'].includes(data.kind) && (
+        <input
+          type="color"
+          aria-label={data.kind === 'mind' ? 'Фон узла' : 'Фон объекта'}
+          title="Цвет фона"
+          disabled={!edit}
+          value={el.fill?.startsWith('#') ? el.fill : '#fffdfb'}
+          onChange={(e) => commit({ update: [{ ...el, fill: e.target.value }] })}
+        />
+      )}
+      {data.kind === 'mind' && data.parent && (
+        <input
+          type="color"
+          aria-label="Цвет ветви"
+          title="Цвет ветви"
+          disabled={!edit}
+          value={data.branchColor ?? '#878b73'}
+          onChange={(e) => set({ branchColor: e.target.value })}
+        />
+      )}
+      {(data.kind === 'connector' ||
+        data.kind === 'icon' ||
+        data.kind === 'mind' ||
+        data.kind === 'flip' ||
+        data.kind === 'document') && (
+        <input
+          type="color"
+          aria-label={
+            data.kind === 'connector' || data.kind === 'icon' ? 'Цвет контура' : 'Цвет текста'
+          }
+          title="Цвет"
+          disabled={!edit}
+          value={el.color?.startsWith('#') ? el.color : '#302e2b'}
+          onChange={(e) => commit({ update: [{ ...el, color: e.target.value }] })}
+        />
       )}
       {data.kind === 'flip' && (
         <button

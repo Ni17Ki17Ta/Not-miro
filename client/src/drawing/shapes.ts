@@ -41,6 +41,7 @@ const categories = {
     speech: 'Облачко сообщения',
     cloud: 'Облако',
     lightning: 'Молния',
+    heart: 'Сердце',
   },
   'Блок-схемы': {
     start: 'Начало и конец',
@@ -73,6 +74,8 @@ const categories = {
   },
   'Линии и кривые': {
     line: 'Прямая',
+    lineArrow: 'Прямая со стрелкой',
+    curveArrow: 'Кривая со стрелкой',
     polyline: 'Прямая по точкам',
     curve: 'Плавная кривая по точкам',
     arc: 'Дуга',
@@ -132,6 +135,7 @@ const templates: Record<string, [string, string?, string?]> = {
   cloud: [
     'M20 100 C-4 100 -7 61 12 53 C4 29 24 11 36 20 C45 -14 79 -2 79 28 C96 25 106 54 94 65 C105 80 95 100 82 100 Z',
   ],
+  heart: ['M50 95 C42 87 2 62 2 32 C2 5 31 0 50 22 C69 0 98 5 98 32 C98 62 58 87 50 95 Z'],
   lightning: ['M50 0 L89 0 59 38 100 38 22 100 42 54 0 54 Z'],
   start: ['M36 0 L64 0 C112 0 112 100 64 100 L36 100 C-12 100 -12 0 36 0 Z'],
   process: [rect],
@@ -190,6 +194,8 @@ const templates: Record<string, [string, string?, string?]> = {
     'M0 50 L38 36 100 50 M50 0 L38 36 50 100',
   ],
   line: ['M0 100 L100 0'],
+  lineArrow: ['M0 95 L95 5 M67 8 L95 5 91 33'],
+  curveArrow: ['M0 85 C30 5 65 130 95 5 M72 23 L95 5 98 35'],
   polyline: ['M0 100 L27 30 67 73 100 0'],
   curve: ['M0 100 C18 -60 65 160 100 0'],
   arc: ['M0 100 Q50 -100 100 100'],

@@ -109,8 +109,7 @@ function filter(points: number[], amount: number) {
 
 // Nonuniform Catmull–Rom with tangents clamped to the shorter segment.
 // Sampling is bounded by the number of input points, even at very low zoom.
-function spline(p: number[], amount: number, corners: boolean) {
-  if (!amount || p.length < 6) return polyline(p);
+function splineTangents(p: number[], amount: number, corners: boolean) {
   const tangents = new Float64Array(p.length);
   for (let i = 2; i < p.length - 2; i += 2) {
     const dx = p[i] - p[i - 2],
@@ -124,6 +123,12 @@ function spline(p: number[], amount: number, corners: boolean) {
     tangents[i] = (dx / a + ex / b) * k;
     tangents[i + 1] = (dy / a + ey / b) * k;
   }
+  return tangents;
+}
+
+function spline(p: number[], amount: number, corners: boolean) {
+  if (!amount || p.length < 6) return polyline(p);
+  const tangents = splineTangents(p, amount, corners);
   let d = 'M' + n(p[0]) + ' ' + n(p[1]);
   for (let i = 2; i < p.length; i += 2) {
     d +=
@@ -191,7 +196,11 @@ function strokes(el: BoardElement): PaintPath[] {
   const raw = el.points ?? [];
   if (raw.length < 2) return [];
   const pen = el.type === 'pen';
-  const amount = pen ? (el.smoothing ?? 0.7) : el.shape === 'curve' ? 1 : 0;
+  const amount = pen
+    ? (el.smoothing ?? 0.7)
+    : el.shape === 'curve' || el.shape === 'curveArrow'
+      ? 1
+      : 0;
   let p = pen ? filter(raw, amount) : raw;
   if (p.length === 2) p = [...p, p[0] + 0.001, p[1]];
   if (el.lineStyle === 'wavy' && el.type !== 'polyline') {
@@ -204,19 +213,25 @@ function strokes(el: BoardElement): PaintPath[] {
     return variableStroke(el, p, amount);
   const d = spline(p, amount, pen);
   const path = outline(el, d);
-  if (el.type === 'arrow') {
-    const i = p.length - 2,
-      angle = Math.atan2(p[i + 1] - p[i - 1], p[i] - p[i - 2]);
-    for (const shift of [-0.5, 0.5])
-      path.d +=
-        ' M' +
-        n(p[i]) +
-        ' ' +
-        n(p[i + 1]) +
-        ' L' +
-        n(p[i] - 12 * Math.cos(angle + shift)) +
-        ' ' +
-        n(p[i + 1] - 12 * Math.sin(angle + shift));
+  if (el.type === 'arrow' || el.shape === 'curveArrow') {
+    const i = p.length - 2;
+    let previous = i - 2;
+    while (previous > 0 && p[previous] === p[i] && p[previous + 1] === p[i + 1]) previous -= 2;
+    const tangents = amount && p.length >= 6 ? splineTangents(p, amount, false) : null;
+    const angle = Math.atan2(
+      p[i + 1] - p[previous + 1] - (tangents?.[previous + 1] ?? 0),
+      p[i] - p[previous] - (tangents?.[previous] ?? 0),
+    );
+    const size = 10 + el.strokeWidth * 1.5;
+    const wing = (shift: number) =>
+      [n(p[i] - size * Math.cos(angle + shift)), n(p[i + 1] - size * Math.sin(angle + shift))].join(
+        ' ',
+      );
+    const head = outline(
+      el,
+      'M' + wing(-0.5) + ' L' + n(p[i]) + ' ' + n(p[i + 1]) + ' L' + wing(0.5),
+    );
+    return [path, { ...head, dash: undefined }];
   }
   if (el.brush === 'pencil') {
     // Deterministic fibres. No random state or canvas texture to serialise.

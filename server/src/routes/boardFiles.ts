@@ -1,3 +1,4 @@
+import { storeBoardFile } from '../services/uploadPolicy.js';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../prisma.js';
@@ -40,12 +41,7 @@ router.post(
     const content = Buffer.from(input.content, 'base64');
     if (content.length > MAX)
       throw new BoardError('FILE_LIMIT', 'Максимальный размер файла — 10 МБ', 413);
-    const count = await prisma.boardFile.count({ where: { boardId: ctx.board.id } });
-    if (count >= 100) throw new BoardError('FILE_LIMIT', 'На доске может быть до 100 файлов', 409);
-    const file = await prisma.boardFile.create({
-      data: { ...input, content, boardId: ctx.board.id },
-      select: { id: true },
-    });
+    const file = await storeBoardFile(ctx.board.id, req.userId!, input.name, input.mime, content);
     res.status(201).json(file);
   })
 );

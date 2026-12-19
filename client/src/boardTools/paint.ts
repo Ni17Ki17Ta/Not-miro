@@ -1,3 +1,4 @@
+import { paintDice } from './dice';
 import { timelineScale } from './model';
 import type { BoardElement as El } from '../types';
 import { connectorPoints } from './model';
@@ -101,9 +102,7 @@ export function paintConnector(ctx: CanvasRenderingContext2D, el: El, items: Map
 }
 export function paintMindEdges(ctx: CanvasRenderingContext2D, items: El[], map: Map<string, El>) {
   ctx.save();
-  ctx.strokeStyle = '#878b73';
   ctx.lineWidth = 2;
-  ctx.beginPath();
   for (const el of items) {
     if (el.widget?.kind !== 'mind' || !el.widget.parent) continue;
     const p = map.get(el.widget.parent);
@@ -112,10 +111,12 @@ export function paintMindEdges(ctx: CanvasRenderingContext2D, items: El[], map: 
       y = p.y + (p.height ?? 0) / 2;
     const xx = el.x + (el.width ?? 0) / 2,
       yy = el.y + (el.height ?? 0) / 2;
+    ctx.beginPath();
+    ctx.strokeStyle = el.widget.branchColor ?? '#878b73';
     ctx.moveTo(x, y);
     ctx.bezierCurveTo((x + xx) / 2, y, (x + xx) / 2, yy, xx, yy);
+    ctx.stroke();
   }
-  ctx.stroke();
   ctx.restore();
 }
 export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
@@ -152,43 +153,7 @@ export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
     return;
   }
   if (widget.kind === 'dice') {
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    const elapsed = Date.now() - widget.rolledAt;
-    if (elapsed >= 0 && elapsed < 650) ctx.rotate(elapsed / 90);
-    ctx.scale(w / 100, h / 100);
-    const color = el.fill && el.fill !== 'transparent' ? el.fill : '#899472';
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(-44, -27);
-    ctx.lineTo(0, -44);
-    ctx.lineTo(44, -25);
-    ctx.lineTo(23, 43);
-    ctx.lineTo(-42, 25);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#0004';
-    ctx.beginPath();
-    ctx.moveTo(20, -12);
-    ctx.lineTo(44, -25);
-    ctx.lineTo(23, 43);
-    ctx.lineTo(14, 32);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#fff4';
-    ctx.beginPath();
-    ctx.moveTo(-44, -27);
-    ctx.lineTo(0, -44);
-    ctx.lineTo(44, -25);
-    ctx.lineTo(20, -12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.font = '700 32px Arial';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(widget.result), -12, 9, 48);
-    ctx.restore();
+    paintDice(ctx, widget, w, h, el.fill && el.fill !== 'transparent' ? el.fill : '#899472');
     return;
   }
   if (widget.kind === 'wheel') {
@@ -228,13 +193,25 @@ export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
     ctx.scale(0.05 + 0.95 * Math.abs(Math.cos((Math.PI * elapsed) / 320)), 1);
     ctx.translate(-w / 2, 0);
   }
-  rounded(ctx, w, h, widget.kind === 'code' ? '#272822' : fill);
+  const showBack = widget.kind === 'flip' && widget.flipped !== (elapsed >= 0 && elapsed < 160);
+  const cardFill =
+    widget.kind === 'flip' ? (showBack ? widget.backColor : widget.frontColor) : undefined;
+  rounded(ctx, w, h, widget.kind === 'code' ? '#272822' : (cardFill ?? fill));
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, w, h);
   ctx.clip();
   const title = 'title' in widget ? widget.title : '';
-  line(ctx, title, 12, 12, w - 24, 15, widget.kind === 'code' ? '#f7f5f2' : '#302e2b', true);
+  line(
+    ctx,
+    title,
+    12,
+    12,
+    w - 24,
+    15,
+    widget.kind === 'code' ? '#f7f5f2' : el.color || '#302e2b',
+    true,
+  );
   switch (widget.kind) {
     case 'document':
       rowText(ctx, widget.body, 12, 39, w - 24, 14, Math.floor((h - 39) / 21));
@@ -324,13 +301,7 @@ export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
       line(ctx, widget.url || 'Укажите HTTPS-адрес', 12, 42, w - 24, 13);
       break;
     case 'flip':
-      rowText(
-        ctx,
-        widget.flipped !== (elapsed >= 0 && elapsed < 160) ? widget.back : widget.front,
-        12,
-        43,
-        w - 24
-      );
+      rowText(ctx, showBack ? widget.back : widget.front, 12, 43, w - 24);
       break;
     case 'file':
       line(ctx, widget.mime || 'Файл', 12, 40, w - 24, 12, '#706a65');
