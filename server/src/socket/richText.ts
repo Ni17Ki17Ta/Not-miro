@@ -1,6 +1,18 @@
 import { z } from 'zod';
 
 const color = z.string().regex(/^#[0-9a-f]{6}$/i);
+export const webLink = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return /^https?:\/\//i.test(value) && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  });
 const inline = z.object({
   fontFamily: z
     .string()
@@ -13,6 +25,7 @@ const inline = z.object({
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
   underline: z.boolean().optional(),
+  link: webLink.nullable().optional(),
 });
 const offsets = z.number().int().min(0).max(20000);
 const paragraph = z.object({

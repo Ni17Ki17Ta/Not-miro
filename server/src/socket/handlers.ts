@@ -241,13 +241,19 @@ export function setupHandlers(io: Server): void {
             return;
           }
           socket.to(boardId).emit('board-batch', applied);
+          if (ops.some((op) => op.type === 'update' && op.flipSide))
+            socket.emit('board-batch', applied);
         } else {
           const result = applyOperation(boardId, ops[0], userId, false, elevated);
           if (!result.ok) {
-            resync();
+            resync(result.error);
             return;
           }
-          if (result.operation) socket.to(boardId).emit('board-operation', result.operation);
+          if (result.operation) {
+            socket.to(boardId).emit('board-operation', result.operation);
+            if (ops[0].type === 'update' && ops[0].flipSide)
+              socket.emit('board-operation', result.operation);
+          }
         }
       } catch {
         if (socket.boardId !== boardId) return;

@@ -9,6 +9,8 @@ import { allows, permissionsSchema, roleSchema } from '../services/accessPolicy.
 import { actionSchema, changeTimer, collaboration } from '../services/collaborationState.js';
 import { refreshBoardSessions } from '../socket/access.js';
 import { getBoardElements, getBoardSettings } from '../socket/boardStore.js';
+import { pollAction } from '../services/pollSchema.js';
+import { changePoll, listPolls } from '../services/polls.js';
 
 const router = Router();
 const token = (req: Request) =>
@@ -289,5 +291,26 @@ router.post(
     broadcast(req, 'board-activity', { boardId: access.board.id });
     res.json(changed);
   })
+);
+router.get(
+  '/:id/polls',
+  requireAuth,
+  run(async (req, res) => {
+    const { board, role, permissions } = await guarded(req);
+    if (!allows(role, permissions.vote) && !allows(role, permissions.managePolls))
+      throw new BoardError('FORBIDDEN', 'Доступ к голосованиям ограничен владельцем', 403);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await listPolls(board.id, req.userId!));
+  }),
+);
+router.post(
+  '/:id/polls',
+  requireAuth,
+  run(async (req, res) => {
+    const access = await guarded(req);
+    const changed = await changePoll(access, req.userId!, pollAction.parse(req.body));
+    if (changed) broadcast(req, 'board-polls', { boardId: access.board.id });
+    res.json({ ok: true });
+  }),
 );
 export default router;

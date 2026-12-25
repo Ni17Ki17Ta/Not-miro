@@ -6,6 +6,7 @@ import {initialOptions, switchPreset, type ToolOptions} from './presets';
 import { create } from 'zustand';
 import type { BoardElement, Participant, RemoteCursor, ConnectionState, Tool, LineStyle, BoardBackground, HistoryEntry, Operation } from '../types';
 import { historyOperations } from '../utils/history';
+import type { FlipView } from '../boardTools/flipModel';
 
 interface Viewport { x: number; y: number; scale: number; }
 
@@ -19,11 +20,12 @@ export interface BoardStore {
   ready: boolean;
   transforming: boolean;
   editingText: boolean;
+  flipViews: Map<string, FlipView>;
   textRequest?: string;
   previewFiles?: Map<string, BoardElement>;
   setOptions:(options:Partial<ToolOptions>)=>void;
   setPersonal:(personal:Partial<PersonalSettings>)=>void;
-  loadPersonal:(userId:string)=>void;
+  loadPersonal:(userId:string, boardId:string)=>void;
   applyOperations:(ops:Operation[])=>void;
   elements: Map<string, BoardElement>;
   tool: Tool;
@@ -83,6 +85,8 @@ export interface BoardStore {
 }
 
 let personalKey = 'vinee:personal';
+let boardCursorKey: string | undefined;
+let cursorDefault = defaultPersonal.cursors;
 
 function apply(state:BoardStore, ops:Operation[]){
   const elements=new Map(state.elements);
@@ -102,17 +106,32 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
   elements: new Map(),
   transforming: false,
   editingText: false,
+  flipViews: new Map(),
   ready:false, settings:defaultSettings, personal:defaultPersonal, options:initialOptions,
   setOptions: patch=>set(s=>switchPreset(s,s.tool,patch)),
   setPersonal: patch=>set(s=>{
     const personal={...s.personal,...patch};
-    try { localStorage.setItem(personalKey,JSON.stringify(personal)); } catch {}
+    try {
+      if (boardCursorKey && patch.cursors !== undefined)
+        localStorage.setItem(boardCursorKey, patch.cursors ? '1' : '0');
+      localStorage.setItem(personalKey, JSON.stringify({
+        ...personal, cursors: boardCursorKey ? cursorDefault : personal.cursors,
+      }));
+    } catch {}
     return {personal};
   }),
-  loadPersonal:userId=>{
-    personalKey='vinee:personal:'+userId;
-    try{set({personal:personalSchema.parse(JSON.parse(readPreference(personalKey)??'null'))});}
-    catch {set({personal:defaultPersonal});}
+  loadPersonal:(userId,boardId)=>{
+    personalKey = 'vinee:personal:' + userId;
+    boardCursorKey = personalKey + ':cursors:' + boardId;
+    let personal = defaultPersonal;
+    let cursors: string | null = null;
+    try {
+      const saved = personalSchema.safeParse(JSON.parse(readPreference(personalKey) ?? 'null'));
+      if (saved.success) personal = saved.data;
+      cursors = readPreference(boardCursorKey);
+    } catch {}
+    cursorDefault = personal.cursors;
+    set({ personal: { ...personal, cursors: cursors === null ? cursorDefault : cursors === '1' } });
   },
   tool: 'select',
   color: '#1a1a1a',
@@ -252,6 +271,7 @@ export const useBoardStore = create<BoardStore>((set, get) => ({
       ready: false,
       transforming: false,
       editingText: false,
+      flipViews: new Map(),
       previewFiles: undefined,
       role: 'viewer',
       permissions: defaultPermissions,

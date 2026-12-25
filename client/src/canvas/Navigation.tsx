@@ -225,12 +225,6 @@ function Minimap() {
           }));
         }}
       />
-      <button
-        aria-label="Скрыть мини-карту"
-        onClick={() => state().setPersonal({ minimap: false })}
-      >
-        ×
-      </button>
     </div>
   );
 }

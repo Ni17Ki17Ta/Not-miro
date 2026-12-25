@@ -35,4 +35,23 @@ describe('validated collaborative editing',()=>{
     expect(applyOperation('board',{type:'update',element:{...element,color:'#f00'}},'stranger').ok).toBe(false);
     expect(applyOperation('board',{type:'update',element:{...element,color:'#f00'}},'guest').operation).toMatchObject({element:{createdBy:'guest',color:'#f00',version:2}});
   });
+
+  it('merges stale snapshots of opposite card sides and restricts updates while locked', async () => {
+    await setup();
+    const widget = { kind: 'flip' as const, title: 'Card', front: 'Front', back: 'Back', flipped: false };
+    const card: BoardElement = { ...element, type: 'widget', widget };
+    expect(applyOperation('board', { type: 'add', element: card }, 'guest').ok).toBe(true);
+    const update = (patch: Partial<typeof widget>, flipSide?: 'front' | 'back') => ({
+      type: 'update' as const, element: { ...card, widget: { ...widget, ...patch } }, flipSide,
+    });
+    expect(applyOperation('board', update({ front: 'New front' }, 'front'), 'guest').ok).toBe(true);
+    expect(applyOperation('board', update({ back: 'New back' }, 'back'), 'owner').ok).toBe(true);
+    const [saved] = await getBoardElements('board');
+    expect(saved.widget).toMatchObject({ front: 'New front', back: 'New back' });
+    const locked = { ...saved, locked: true };
+    expect(applyOperation('board', { type: 'update', element: locked }, 'owner').ok).toBe(true);
+    expect(applyOperation('board', { type: 'update', element: { ...locked, x: 100 } }, 'owner').ok).toBe(false);
+    expect(applyOperation('board', { type: 'update', element: { ...locked, locked: false, x: 100 } }, 'owner').ok).toBe(false);
+    expect(applyOperation('board', { type: 'update', element: { ...locked, locked: false } }, 'owner').ok).toBe(true);
+  });
 });

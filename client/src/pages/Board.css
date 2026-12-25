@@ -75,8 +75,7 @@
 .zoom-bar button,
 .page-nav button,
 .zoom-menu button,
-.board-context button,
-.minimap button {
+.board-context button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -238,13 +237,6 @@
   display: block;
   touch-action: none;
   cursor: crosshair;
-}
-.minimap button {
-  position: absolute;
-  right: 0;
-  top: 0;
-  background: var(--surface);
-  font-size: 20px;
 }
 .board-container[data-theme='dark'] {
   --surface: #292821;

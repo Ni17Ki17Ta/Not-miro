@@ -8,14 +8,20 @@ import type { Point } from '../utils/drawing';
 import type { WorkspaceSettings, Rect } from '../workspace/settings';
 import { elementSchema } from '../../../server/src/socket/operationSchema';
 
-export type Edit = { add?: El[]; remove?: El[]; update?: El[]; settings?: WorkspaceSettings };
+export type Edit = {
+  add?: El[];
+  remove?: El[];
+  update?: El[];
+  settings?: WorkspaceSettings;
+  flipSide?: import('../../../server/src/socket/widgetSchema').FlipSide;
+};
 export type Commit = (edit: Edit) => boolean;
 export const state = useBoardStore.getState;
 export const editable = (e: El, user: string) =>
   allows(state().role, 'editor') && (state().isOwner || e.createdBy === user);
 export const selection = () => state().selectedIds.flatMap((id) => state().elements.get(id) ?? []);
 export function createCommit(user: string, send: (op: Operation) => void): Commit {
-  return ({ add = [], remove = [], update = [], settings }) => {
+  return ({ add = [], remove = [], update = [], settings, flipSide }) => {
     const s = state();
     if (!allows(s.role, 'editor')) {
       toast.error('Требуются права редактора');
@@ -29,7 +35,7 @@ export function createCommit(user: string, send: (op: Operation) => void): Commi
       [...add, ...update].some(
         (e) =>
           !elementSchema.safeParse(e).success ||
-          new TextEncoder().encode(JSON.stringify(e)).length > 2_800_000
+          new TextEncoder().encode(JSON.stringify(e)).length > 2_800_000,
       )
     ) {
       toast.error('Слишком сложный объект или недопустимые параметры');
@@ -67,7 +73,9 @@ export function createCommit(user: string, send: (op: Operation) => void): Commi
     const ops: Operation[] = [];
     remove = remove.filter(
       (e) =>
-        s.elements.has(e.id) && (editable(e, user) || allows(s.role, s.permissions.removeOthers))
+        s.elements.has(e.id) &&
+        !(e.locked && e.widget?.kind === 'flip') &&
+        (editable(e, user) || allows(s.role, s.permissions.removeOthers)),
     );
     if (remove.length) {
       entries.push({ type: 'remove', element: remove[0], elements: remove });
@@ -77,8 +85,8 @@ export function createCommit(user: string, send: (op: Operation) => void): Commi
       const before = s.elements.get(after.id);
       if (!before || !editable(before, user) || JSON.stringify(before) === JSON.stringify(after))
         return [];
-      ops.push({ type: 'update', element: after });
-      return [{ before, after }];
+      ops.push({ type: 'update', element: after, ...(flipSide && { flipSide }) });
+      return [{ before, after, flipSide }];
     });
     if (changes.length) entries.push({ type: 'update', element: changes[0].after, changes });
     if (add.length) {
@@ -119,7 +127,7 @@ export function erase(trail: Point[], user: string): Edit {
   const { strokeWidth, options, elements } = state(),
     radius = strokeWidth / 2;
   const box = union(
-    trail.map((p) => ({ x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius }))
+    trail.map((p) => ({ x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius })),
   );
   const add: El[] = [],
     remove: El[] = [],

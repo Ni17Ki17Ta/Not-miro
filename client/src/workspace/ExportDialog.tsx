@@ -1,4 +1,5 @@
 import { embedFilePreviews } from '../boardTools/Files';
+import { withVisibleFlip } from '../boardTools/flipModel';
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Scan } from 'lucide-react';
 import { useBoardStore } from '../store/board';
@@ -40,6 +41,7 @@ export function ExportDialog({
 }) {
   const map = useBoardStore((s) => s.elements),
     settings = useBoardStore((s) => s.settings);
+  const flipViews = useBoardStore((s) => s.flipViews);
   const selectedIds = useBoardStore((s) => s.selectedIds),
     view = useBoardStore((s) => s.viewport);
   const [name, setName] = useState(title),
@@ -73,7 +75,7 @@ export function ExportDialog({
     const el = document.querySelector('[data-board-surface]');
     return {
       settings,
-      elements: [...map.values()],
+      elements: [...map.values()].map((item) => withVisibleFlip(item, flipViews)),
       selectedIds,
       area,
       visible: {
@@ -83,7 +85,7 @@ export function ExportDialog({
         height: (el?.clientHeight ?? innerHeight) / view.scale,
       },
     };
-  }, [map, settings, selectedIds, area, view]);
+  }, [map, settings, selectedIds, area, view, flipViews]);
   const dimensions = useMemo(() => {
     try {
       const p = makePlan(input, options);
@@ -105,7 +107,7 @@ export function ExportDialog({
           rect,
           settings,
           options,
-          true
+          true,
         );
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
         if (active && blob) {
@@ -139,7 +141,7 @@ export function ExportDialog({
           : await embedFilePreviews(
               input.elements.filter((el) => chosen.has(el.id)),
               boardId,
-              invite
+              invite,
             );
       const blob = await exportBoard({ ...input, elements }, options, setProgress);
       downloadBlob(blob, name, format);

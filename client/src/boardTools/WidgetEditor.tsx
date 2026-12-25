@@ -408,12 +408,6 @@ export function WidgetEditor({
           </>
         )}
         {widget.kind === 'embed' && body('HTTPS-адрес или код iframe', embed, setEmbed, 3)}
-        {widget.kind === 'flip' && (
-          <>
-            {body('Лицевая сторона', widget.front, (v) => patch({ front: v }), 4)}
-            {body('Обратная сторона', widget.back, (v) => patch({ back: v }), 4)}
-          </>
-        )}
         {widget.kind === 'wheel' &&
           body(
             'Варианты, по одному на строку',
@@ -659,29 +653,8 @@ export function WidgetBar({
         'table',
         'code',
         'embed',
-        'flip',
       ].includes(data.kind) && (
         <button onClick={activate}>{edit ? 'Редактировать' : 'Открыть'}</button>
-      )}
-      {data.kind === 'flip' && (
-        <>
-          <input
-            type="color"
-            aria-label="Фон лицевой стороны"
-            title="Фон лицевой стороны"
-            disabled={!edit}
-            value={data.frontColor ?? (el.fill?.startsWith('#') ? el.fill : '#fffdfb')}
-            onChange={(e) => set({ frontColor: e.target.value })}
-          />
-          <input
-            type="color"
-            aria-label="Фон обратной стороны"
-            title="Фон обратной стороны"
-            disabled={!edit}
-            value={data.backColor ?? (el.fill?.startsWith('#') ? el.fill : '#fffdfb')}
-            onChange={(e) => set({ backColor: e.target.value })}
-          />
-        </>
       )}
       {['mind', 'document', 'task', 'kanban', 'timeline', 'table', 'embed'].includes(data.kind) && (
         <input
@@ -706,7 +679,6 @@ export function WidgetBar({
       {(data.kind === 'connector' ||
         data.kind === 'icon' ||
         data.kind === 'mind' ||
-        data.kind === 'flip' ||
         data.kind === 'document') && (
         <input
           type="color"
@@ -718,14 +690,6 @@ export function WidgetBar({
           value={el.color?.startsWith('#') ? el.color : '#302e2b'}
           onChange={(e) => commit({ update: [{ ...el, color: e.target.value }] })}
         />
-      )}
-      {data.kind === 'flip' && (
-        <button
-          disabled={!edit}
-          onClick={() => set({ flipped: !data.flipped, flippedAt: Date.now() })}
-        >
-          Перевернуть
-        </button>
       )}
       <button
         aria-label={el.locked ? 'Разблокировать' : 'Заблокировать'}

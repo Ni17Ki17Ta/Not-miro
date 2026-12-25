@@ -24,4 +24,16 @@ describe('stored board widgets', () => {
     expect(paused).toEqual({ duration: 30000, remaining: 20000, endsAt: null });
     expect(changeTimer(paused, 'resume', undefined, 80000).endsAt).toBe(100000);
   });
+  it('validates object and text links on independently styled card faces', () => {
+    const card = { kind: 'flip', title: 'Card', front: 'Link', back: 'Back', flipped: false };
+    expect(widgetSchema.safeParse(card).success).toBe(true);
+    const linked = { ...card, objectLink: 'https://example.com', frontRich: {
+      runs: [{ start: 0, end: 4, style: { link: 'http://example.com/text' } }],
+    } };
+    expect(widgetSchema.safeParse(linked).success).toBe(true);
+    expect(widgetSchema.safeParse({ ...linked, objectLink: 'javascript:alert(1)' }).success).toBe(false);
+    expect(widgetSchema.safeParse({ ...linked, backRich: {
+      runs: [{ start: 0, end: 4, style: { link: 'data:text/html,test' } }],
+    } }).success).toBe(false);
+  });
 });

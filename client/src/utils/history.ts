@@ -21,22 +21,53 @@ export function historyOperations(
   entry: HistoryEntry,
   elements: Map<string, BoardElement>,
   undo: boolean,
-  actor = ''
+  actor = '',
 ): Operation[] {
   if (entry.type === 'settings')
     return [{ type: 'settings', settings: undo ? entry.before : entry.after }];
   if (entry.type === 'batch')
     return (undo ? [...entry.entries].reverse() : entry.entries).flatMap((e) =>
-      historyOperations(e, elements, undo, actor)
+      historyOperations(e, elements, undo, actor),
     );
   if (entry.type === 'update') {
     return (
-      entry.changes ?? (entry.previous ? [{ before: entry.previous, after: entry.element }] : [])
-    ).flatMap(({ before, after }) => {
+      entry.changes ??
+      (entry.previous
+        ? [{ before: entry.previous, after: entry.element, flipSide: undefined }]
+        : [])
+    ).flatMap(({ before, after, flipSide }): Operation[] => {
       const current = elements.get(after.id);
       if (!current) return [];
       const source = undo ? after : before,
         target = undo ? before : after;
+      if (
+        flipSide &&
+        current.widget?.kind === 'flip' &&
+        source.widget?.kind === 'flip' &&
+        target.widget?.kind === 'flip'
+      ) {
+        const rich = flipSide === 'front' ? 'frontRich' : 'backRich';
+        if (
+          current.locked ||
+          current.widget[flipSide] !== source.widget[flipSide] ||
+          !same(current.widget[rich], source.widget[rich])
+        )
+          return [];
+        return [
+          {
+            type: 'update' as const,
+            flipSide,
+            element: {
+              ...current,
+              widget: {
+                ...current.widget,
+                [flipSide]: target.widget[flipSide],
+                [rich]: target.widget[rich],
+              },
+            },
+          },
+        ];
+      }
       const patch: Record<string, unknown> = {};
       for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
         const field = key as keyof BoardElement;
@@ -61,6 +92,6 @@ export function historyOperations(
         : [{ type: 'add', element }]
       : elements.has(element.id)
         ? [{ type: 'remove', elementId: element.id, createdBy: actor }]
-        : []
+        : [],
   );
 }

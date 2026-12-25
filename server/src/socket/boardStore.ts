@@ -1,5 +1,7 @@
 import { settingsSchema } from './settingsSchema.js';
-import { operationSchema } from './operationSchema.js';
+import { elementSchema, operationSchema } from './operationSchema.js';
+import { isDeepStrictEqual } from 'node:util';
+import type { FlipSide } from './widgetSchema.js';
 import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
 
@@ -47,7 +49,7 @@ type Settings = ReturnType<typeof settingsSchema.parse>;
 export type Operation =
   | { type: 'settings'; settings: Settings }
   | { type: 'add'; element: BoardElement }
-  | { type: 'update'; element: BoardElement }
+  | { type: 'update'; element: BoardElement; flipSide?: FlipSide }
   | { type: 'remove'; elementId: string; createdBy: string }
   | { type: 'clear'; byUserId: string };
 
@@ -204,9 +206,28 @@ export function applyOperation(
       if (!isOwner && existing.createdBy !== userId) {
         return { ok: false, error: 'Cannot edit other users elements' };
       }
+      let next = op.element;
+      if (existing.widget?.kind === 'flip' && existing.locked) {
+        const unlocked = elementSchema.safeParse({
+          ...existing, locked: false, version: next.version, updatedAt: next.updatedAt,
+        });
+        if (op.flipSide || !unlocked.success ||
+          !isDeepStrictEqual(JSON.parse(JSON.stringify(unlocked.data)), JSON.parse(JSON.stringify(next))))
+          return { ok: false, error: 'Сначала разблокируйте карточку' };
+      }
+      if (op.flipSide) {
+        if (existing.widget?.kind !== 'flip' || next.widget?.kind !== 'flip')
+          return { ok: false, error: 'Карточка не найдена' };
+        const side = op.flipSide;
+        const field = side === 'front' ? 'frontRich' : 'backRich';
+        next = {
+          ...existing,
+          widget: { ...existing.widget, [side]: next.widget[side], [field]: next.widget[field] },
+        };
+      }
       entry.elements.set(op.element.id, {
         ...existing,
-        ...op.element,
+        ...next,
         createdBy: existing.createdBy,
         version: existing.version + 1,
         updatedAt: Date.now(),
@@ -217,6 +238,8 @@ export function applyOperation(
     case 'remove': {
       const existing = entry.elements.get(op.elementId);
       if (!existing) return { ok: true };
+      if (existing.locked && existing.widget?.kind === 'flip')
+        return { ok: false, error: 'Сначала разблокируйте карточку' };
       if (!isOwner && !canRemoveOthers && existing.createdBy !== userId) {
         return { ok: false, error: 'Cannot delete other users elements' };
       }

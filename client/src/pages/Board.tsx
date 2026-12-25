@@ -7,10 +7,24 @@ import { fit } from '../canvas/render';
 import { contents } from '../boardTools/model';
 import { createWidget, type WidgetTool } from '../boardTools/catalog';
 import { WidgetBar, WidgetEditor, IconPicker } from '../boardTools/WidgetEditor';
+import { FlipCards, showFlipSide } from '../boardTools/FlipCards';
+import { withVisibleFlip } from '../boardTools/flipModel';
+import { BoardSearch } from '../boardTools/BoardSearch';
+import { Polls } from '../boardTools/Polls';
+import { visibleObjects, type SearchResult } from '../boardTools/search';
 import { Activity, type ActivityPanel } from '../boardTools/Activity';
 import { Sharing, Profile, copyText } from '../boardTools/Sharing';
 import { FileBar, FilePreviews, insertFile, embedFilePreviews } from '../boardTools/Files';
-import { Clock, MessageSquare, NotebookPen, Share2 } from 'lucide-react';
+import {
+  ChartNoAxesColumn,
+  Clock,
+  MessageSquare,
+  MousePointer2,
+  MousePointer2Off,
+  NotebookPen,
+  Search,
+  Share2,
+} from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Copy, Layers, Lock, Unlock } from 'lucide-react';
@@ -38,15 +52,16 @@ import type { Board as BoardType, BoardElement } from '../types';
 import type { Point } from '../utils/drawing';
 import type { Rect } from '../workspace/settings';
 import './Board.css';
+import './BoardFeatures.css';
 
 const ExportDialog = lazy(() =>
-  import('../workspace/ExportDialog').then((m) => ({ default: m.ExportDialog }))
+  import('../workspace/ExportDialog').then((m) => ({ default: m.ExportDialog })),
 );
 export default function Board() {
   const { id, token } = useParams();
   const [board, setBoard] = useState<BoardType | null>(null),
     [error, setError] = useState('');
-  const [settingsOpen, showSettings] = useState<HTMLButtonElement|null>(null),
+  const [settingsOpen, showSettings] = useState<HTMLButtonElement | null>(null),
     [exportArgs, showExport] = useState<{
       selectionOnly?: boolean;
       area?: Rect;
@@ -54,6 +69,10 @@ export default function Board() {
     } | null>(null);
   const [widgetEditor, setWidgetEditor] = useState<string>(),
     [iconsOpen, setIconsOpen] = useState(false);
+  const [flipRequest, setFlipRequest] = useState<string>();
+  const [boardNote, setBoardNote] = useState('');
+  const [panel, setPanel] = useState<'search' | 'polls'>();
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [share, setShare] = useState(false),
     [activity, setActivity] = useState<ActivityPanel>(null),
     [commentTarget, setCommentTarget] = useState<string>();
@@ -81,6 +100,7 @@ export default function Board() {
     canRedo = useBoardStore((s) => s.future.length > 0);
   const isOwner = useBoardStore((s) => s.isOwner),
     theme = useBoardStore((s) => s.personal.theme);
+  const showCursors = useBoardStore((s) => s.personal.cursors);
   const selectedIds = useBoardStore((s) => s.selectedIds);
   const settings = useBoardStore((s) => s.settings);
   useEffect(() => {
@@ -104,6 +124,8 @@ export default function Board() {
     showExport(null);
     setMenu(null);
     setAreaMode(false);
+    setPanel(undefined);
+    setBoardNote('');
     const load = token ? getBoardByInvite(token) : getBoard(id!);
     void load
       .then((data) => {
@@ -118,8 +140,8 @@ export default function Board() {
     };
   }, [id, token]);
   useEffect(() => {
-    if (userId) state().loadPersonal(userId);
-  }, [userId]);
+    if (userId && board?.id) state().loadPersonal(userId, board.id);
+  }, [userId, board?.id]);
   useEffect(() => {
     if (!menu) return;
     const dismiss = (e: PointerEvent) => {
@@ -148,12 +170,12 @@ export default function Board() {
       return;
     }
     (redo ? s.redo() : s.undo()).forEach((op) =>
-      sendOperation(op.type === 'remove' ? { ...op, createdBy: userId } : op)
+      sendOperation(op.type === 'remove' ? { ...op, createdBy: userId } : op),
     );
   };
   useHotkeys(
     () => replay(false),
-    () => replay(true)
+    () => replay(true),
   );
   const clear = () => {
     if (!state().isOwner || !confirm('Очистить доску? Действие можно отменить.')) return;
@@ -185,7 +207,7 @@ export default function Board() {
         state().setViewport(fit(bounds(add[0])));
         toast.success(
           `Перенесено объектов: ${add.length}.` +
-            (skipped.length ? ' Пропущено: ' + skipped.join(', ') : '')
+            (skipped.length ? ' Пропущено: ' + skipped.join(', ') : ''),
         );
       }
     } else {
@@ -232,12 +254,12 @@ export default function Board() {
       const { backupBlob } = await import('../workspace/backup'),
         { downloadBlob } = await import('../utils/export');
       const items = (frame ? contents(elements, [frame.id]) : [...elements.values()]).filter(
-        (el) => el.widget?.kind !== 'file'
+        (el) => el.widget?.kind !== 'file',
       );
       downloadBlob(
         backupBlob(items, settings),
         frame?.widget?.kind === 'frame' ? frame.widget.title : board.title,
-        'json'
+        'json',
       );
       toast.success('Шаблон сохранён');
     } catch (e) {
@@ -258,12 +280,26 @@ export default function Board() {
   const unlocked = modifiables.filter((el) => !el.locked);
   const selectedWidget = selected.length === 1 && selected[0].widget ? selected[0] : undefined;
   const frame = selectedWidget?.widget?.kind === 'frame' ? selectedWidget : undefined;
+  const lockedFlip =
+    selectedWidget?.widget?.kind === 'flip' && selectedWidget.locked ? selectedWidget : undefined;
   const edited = widgetEditor ? elements.get(widgetEditor) : undefined;
   const apply = (patch: Partial<BoardElement>) =>
     commit({ update: unlocked.map((el) => ({ ...el, ...patch })) });
   const close = (action: () => void) => {
     setMenu(null);
     action();
+  };
+  const locate = (objectId: string, side?: SearchResult['side']) => {
+    const el = visibleObjects(state().elements).find((item) => item.id === objectId);
+    if (!el) {
+      toast.info('Объект больше не доступен на доске');
+      return;
+    }
+    if (side && el.widget?.kind === 'flip') showFlipSide(el.id, side);
+    state().setTool('select');
+    state().setViewport(fit(bounds(el)));
+    state().setSelected(el.id);
+    setPanel(undefined);
   };
   return (
     <main className="board-container" data-theme={theme}>
@@ -276,12 +312,8 @@ export default function Board() {
         }}
         onMenu={(at) => setMenu(at)}
         onActivate={(el) => {
-          if (
-            el.widget?.kind !== 'file' &&
-            el.widget?.kind !== 'dice' &&
-            el.widget?.kind !== 'flip'
-          )
-            setWidgetEditor(el.id);
+          if (el.widget?.kind === 'flip') setFlipRequest(el.id);
+          else if (el.widget?.kind !== 'file' && el.widget?.kind !== 'dice') setWidgetEditor(el.id);
         }}
         selectingArea={areaMode}
         onArea={(area) => {
@@ -312,10 +344,26 @@ export default function Board() {
           <ParticipantsPanel />
           <button
             className="icon-btn"
+            title="Поиск по доске"
+            aria-label="Поиск по доске"
+            aria-expanded={panel === 'search'}
+            ref={searchButton}
+            onClick={() => {
+              setActivity(null);
+              setPanel(panel === 'search' ? undefined : 'search');
+            }}
+          >
+            <Search size={17} />
+          </button>
+          <button
+            className="icon-btn"
             title="Комментарии"
             aria-label="Комментарии"
             aria-pressed={activity === 'comments'}
-            onClick={() => setActivity(activity === 'comments' ? null : 'comments')}
+            onClick={() => {
+              setPanel(undefined);
+              setActivity(activity === 'comments' ? null : 'comments');
+            }}
           >
             <MessageSquare size={17} />
           </button>
@@ -324,16 +372,43 @@ export default function Board() {
             title="Заметка"
             aria-label="Заметка"
             aria-pressed={activity === 'note'}
-            onClick={() => setActivity(activity === 'note' ? null : 'note')}
+            onClick={() => {
+              setPanel(undefined);
+              setActivity(activity === 'note' ? null : 'note');
+            }}
           >
             <NotebookPen size={17} />
           </button>
           <button
             className="icon-btn"
+            aria-label="Курсоры участников"
+            aria-pressed={showCursors}
+            title={showCursors ? 'Скрыть курсоры участников' : 'Показать курсоры участников'}
+            onClick={() => state().setPersonal({ cursors: !showCursors })}
+          >
+            {showCursors ? <MousePointer2 size={17} /> : <MousePointer2Off size={17} />}
+          </button>
+          <button
+            className="icon-btn"
+            aria-label="Голосование"
+            title="Голосование"
+            aria-expanded={panel === 'polls'}
+            onClick={() => {
+              setActivity(null);
+              setPanel(panel === 'polls' ? undefined : 'polls');
+            }}
+          >
+            <ChartNoAxesColumn size={17} />
+          </button>
+          <button
+            className="icon-btn board-timer-action"
             title="Таймер"
             aria-label="Таймер"
             aria-pressed={activity === 'timer'}
-            onClick={() => setActivity(activity === 'timer' ? null : 'timer')}
+            onClick={() => {
+              setPanel(undefined);
+              setActivity(activity === 'timer' ? null : 'timer');
+            }}
           >
             <Clock size={17} />
           </button>
@@ -349,6 +424,30 @@ export default function Board() {
           <AdminLink />
         </div>
       </header>
+      {panel === 'search' && (
+        <BoardSearch
+          note={boardNote}
+          onClose={() => {
+            setPanel(undefined);
+            searchButton.current?.focus();
+          }}
+          onChoose={(result) => {
+            if (result.note) {
+              setPanel(undefined);
+              setActivity('note');
+            } else locate(result.id, result.side);
+          }}
+        />
+      )}
+      {panel === 'polls' && (
+        <Polls
+          boardId={board.id}
+          invite={token}
+          userId={userId}
+          onLocate={locate}
+          onClose={() => setPanel(undefined)}
+        />
+      )}
       {!viewOnly && (
         <Toolbar
           onUndo={() => replay(false)}
@@ -367,6 +466,13 @@ export default function Board() {
         />
       )}
       <FilePreviews boardId={board.id} invite={token} />
+      <FlipCards
+        userId={userId}
+        request={flipRequest}
+        onHandled={() => setFlipRequest(undefined)}
+        commit={commit}
+        onMenu={setMenu}
+      />
       {upload !== null && (
         <div className="canvas-hint" role="status">
           Загрузка и подготовка файла · {upload}%
@@ -384,7 +490,8 @@ export default function Board() {
           canDownload={canExport}
         />
       ) : (
-        selectedWidget && (
+        selectedWidget &&
+        selectedWidget.widget?.kind !== 'flip' && (
           <WidgetBar
             el={selectedWidget}
             userId={userId}
@@ -429,11 +536,54 @@ export default function Board() {
         pointer={pointer}
         commentTarget={commentTarget}
         resetTarget={() => setCommentTarget(undefined)}
+        onNote={setBoardNote}
       />
 
       <PropertiesPanel userId={userId} commit={commit} />
       <Navigation page={Math.min(settings.pages - 1, page)} onPage={travel} />
-      {menu && (
+      {menu && lockedFlip && (
+        <div
+          ref={menuRef}
+          className="board-context"
+          role="menu"
+          aria-label="Действия с заблокированной карточкой"
+          style={{
+            left: Math.max(8, Math.min(menu.x, innerWidth - 222)),
+            top: Math.max(8, Math.min(menu.y, innerHeight - 170)),
+          }}
+        >
+          {canExport && (
+            <button role="menuitem" onClick={() => close(() => void clipboard.copySelection())}>
+              Копировать
+            </button>
+          )}
+          {allows(role, 'commenter') && (
+            <button
+              role="menuitem"
+              onClick={() =>
+                close(() => {
+                  setCommentTarget(lockedFlip.id);
+                  setActivity('comments');
+                })
+              }
+            >
+              Комментарий
+            </button>
+          )}
+          {editable(lockedFlip, userId) && allows(role, rules.lock) && (
+            <button
+              role="menuitem"
+              onClick={() => close(() => commit({ update: [{ ...lockedFlip, locked: false }] }))}
+            >
+              <Unlock size={15} /> Разблокировать
+            </button>
+          )}
+          {!canExport && !allows(role, 'commenter') && (
+            <span className="board-menu-note">Карточка заблокирована</span>
+          )}
+        </div>
+      )}
+      {menu && !lockedFlip && (
         <div
           ref={menuRef}
           className="board-context"
@@ -480,7 +630,7 @@ export default function Board() {
                         .filter((el) => el.id !== frame.id)
                         .map((el) => ({ ...el, frameId: '' })),
                     })
-                  : apply({ groupId: '' })
+                  : apply({ groupId: '' }),
               )
             }
           >
@@ -496,7 +646,7 @@ export default function Board() {
                     ...el,
                     locked: !modifiables.every((e) => e.locked),
                   })),
-                })
+                }),
               )
             }
           >
@@ -528,7 +678,7 @@ export default function Board() {
                 close(() =>
                   commit({
                     update: unlocked.map((el) => ({ ...el, zIndex: layer(el.zIndex ?? 5) })),
-                  })
+                  }),
                 )
               }
             >
@@ -541,7 +691,7 @@ export default function Board() {
             disabled={!selected.length}
             onClick={() =>
               close(
-                () => void exportWith(frame ? { area: bounds(frame) } : { selectionOnly: true })
+                () => void exportWith(frame ? { area: bounds(frame) } : { selectionOnly: true }),
               )
             }
           >
@@ -577,8 +727,8 @@ export default function Board() {
                         location.origin +
                           (token ? '/join/' + token : '/board/' + board.id) +
                           '?frame=' +
-                          encodeURIComponent(frame.id)
-                      )
+                          encodeURIComponent(frame.id),
+                      ),
                   )
                 }
               >
@@ -596,7 +746,7 @@ export default function Board() {
                       void api
                         .patch(endpoint + '/cover', { frameId: frame.id })
                         .then(() => toast.success('Обложка обновлена'))
-                        .catch((e) => toast.error(getErrorMessage(e)))
+                        .catch((e) => toast.error(getErrorMessage(e))),
                   )
                 }
               >
@@ -613,9 +763,11 @@ export default function Board() {
                           const { renderPage, asBlob } = await import('../workspace/render');
                           const canvas = await renderPage(
                             await embedFilePreviews(
-                              contents(elements, [frame.id]),
+                              contents(elements, [frame.id]).map((el) =>
+                                withVisibleFlip(el, state().flipViews),
+                              ),
                               board.id,
-                              token
+                              token,
                             ),
                             bounds(frame),
                             settings,
@@ -635,7 +787,7 @@ export default function Board() {
                               customHeight: 297,
                               split: false,
                               editable: false,
-                            }
+                            },
                           );
                           await navigator.clipboard.write([
                             new ClipboardItem({ 'image/png': await asBlob(canvas) }),
@@ -644,7 +796,7 @@ export default function Board() {
                         } catch (e) {
                           toast.error(getErrorMessage(e));
                         }
-                      })()
+                      })(),
                   )
                 }
               >
@@ -655,8 +807,8 @@ export default function Board() {
                 onClick={() =>
                   close(() =>
                     toast.info(
-                      `${Math.round(frame.width ?? 0)} × ${Math.round(frame.height ?? 0)} · объектов: ${contents(elements, [frame.id]).length - 1}`
-                    )
+                      `${Math.round(frame.width ?? 0)} × ${Math.round(frame.height ?? 0)} · объектов: ${contents(elements, [frame.id]).length - 1}`,
+                    ),
                   )
                 }
               >

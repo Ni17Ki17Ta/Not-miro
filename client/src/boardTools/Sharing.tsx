@@ -21,6 +21,8 @@ const rules = {
   timer: 'Запуск таймера',
   lock: 'Блокировка объектов',
   hideFrames: 'Скрытие фреймов',
+  managePolls: 'Запуск и завершение голосований',
+  vote: 'Участие в голосованиях',
 };
 const memberRoles = ['editor', 'commenter', 'viewer'] as const;
 type Member = { role: MemberRole; user: { id: string; name: string; email: string } };

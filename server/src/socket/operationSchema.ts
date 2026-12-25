@@ -1,5 +1,5 @@
 import { richTextSchema } from './richText.js';
-import { widgetSchema } from './widgetSchema.js';
+import { flipSide, widgetSchema } from './widgetSchema.js';
 import { z } from 'zod';
 const coordinate = z.number().finite().min(-10_000_000).max(10_000_000);
 const unit = z.number().finite().min(0).max(1);
@@ -108,7 +108,7 @@ export const elementSchema = z
             .max(100000)
             .refine((a) => a.length % 2 === 0),
           radius: z.number().positive().max(100000),
-        })
+        }),
       )
       .max(2048)
       .optional(),
@@ -168,6 +168,13 @@ export const elementSchema = z
     updatedAt: z.number().finite(),
   })
   .refine((e) => {
+    const widget = e.widget;
+    if (
+      widget?.kind === 'flip' &&
+      (widget.frontRich?.runs?.some((run) => run.end > widget.front.length) ||
+        widget.backRich?.runs?.some((run) => run.end > widget.back.length))
+    )
+      return false;
     if (
       e.richText &&
       (!['text', 'sticky'].includes(e.type) ||
@@ -197,7 +204,7 @@ export const elementSchema = z
 const element = elementSchema;
 export const operationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('add'), element }),
-  z.object({ type: z.literal('update'), element }),
+  z.object({ type: z.literal('update'), element, flipSide: flipSide.optional() }),
   z.object({
     type: z.literal('remove'),
     elementId: z.string().min(1).max(128),

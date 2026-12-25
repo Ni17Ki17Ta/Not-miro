@@ -9,6 +9,8 @@ export const permissionsSchema = z.object({
   timer: audience,
   lock: audience,
   hideFrames: audience,
+  managePolls: audience.default('editor'),
+  vote: audience.default('viewer'),
 });
 export const defaultPermissions: Permissions = {
   export: 'viewer',
@@ -16,6 +18,8 @@ export const defaultPermissions: Permissions = {
   timer: 'editor',
   lock: 'editor',
   hideFrames: 'editor',
+  managePolls: 'editor',
+  vote: 'viewer',
 };
 export type Permissions = z.infer<typeof permissionsSchema>;
 const rank = { viewer: 0, commenter: 1, editor: 2, owner: 3 };

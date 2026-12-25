@@ -23,6 +23,8 @@ model User {
   uploadsEnabled Boolean @default(true)
   boardsEnabled Boolean @default(true)
   presence Presence[]
+  polls BoardPoll[] @relation("PollCreator")
+  votes BoardVote[]
 }
 
 model Presence {
@@ -72,6 +74,7 @@ model Board {
   linkVisits      BoardLinkVisit[]
   assets          BoardFile[]
   inlineUploads   BoardInlineUpload[]
+  polls           BoardPoll[]
   elements        String   @default("[]")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -130,4 +133,28 @@ model BoardInlineUpload {
   board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
   @@id([boardId,digest])
   @@index([uploadedBy])
+}
+
+model BoardPoll {
+  id String @id
+  boardId String
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  creatorId String?
+  creator User? @relation("PollCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+  question String
+  options Json
+  startedAt DateTime @default(now())
+  endedAt DateTime?
+  votes BoardVote[]
+  @@index([boardId, startedAt])
+}
+
+model BoardVote {
+  pollId String
+  userId String
+  optionId String
+  poll BoardPoll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([pollId, userId])
+  @@index([userId])
 }

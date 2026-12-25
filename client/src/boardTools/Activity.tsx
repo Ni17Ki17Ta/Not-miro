@@ -65,6 +65,7 @@ export function Activity({
   pointer,
   commentTarget,
   resetTarget,
+  onNote,
 }: {
   boardId: string;
   invite?: string;
@@ -74,6 +75,7 @@ export function Activity({
   pointer: React.RefObject<Point | null>;
   commentTarget?: string;
   resetTarget: () => void;
+  onNote: (text: string) => void;
 }) {
   const [data, setData] = useState<Collaboration>(emptyCollaboration),
     [draft, setDraft] = useState(''),
@@ -103,6 +105,7 @@ export function Activity({
     params = { invite };
   const sync = (activity: Collaboration) => {
     setData(activity);
+    onNote(activity.note);
     if (!noteDirty.current) setNote(activity.note);
     setNow(Date.now());
   };
@@ -126,6 +129,7 @@ export function Activity({
     socket.on('board-activity', update);
     socket.on('board-reaction', react);
     socket.on('board-access-changed', update);
+    socket.on('connect', update);
     update();
     if (pinned) showPanel('note');
     return () => {
@@ -133,6 +137,7 @@ export function Activity({
       socket.off('board-activity', update);
       socket.off('board-reaction', react);
       socket.off('board-access-changed', update);
+      socket.off('connect', update);
       timers.current.forEach(clearTimeout);
     };
   }, [boardId, invite]);

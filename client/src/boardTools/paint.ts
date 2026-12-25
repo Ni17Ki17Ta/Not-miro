@@ -3,6 +3,8 @@ import { timelineScale } from './model';
 import type { BoardElement as El } from '../types';
 import { connectorPoints } from './model';
 import { bounds } from '../drawing/bounds';
+import { flipFace, flipInsets, type FlipElement, type FlipView } from './flipModel';
+import { paintRichText } from '../workspace/richText';
 
 export const wheelColors = [
   '#82916d',
@@ -119,7 +121,7 @@ export function paintMindEdges(ctx: CanvasRenderingContext2D, items: El[], map: 
   }
   ctx.restore();
 }
-export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
+export function paintWidget(ctx: CanvasRenderingContext2D, el: El, flip?: FlipView) {
   const widget = el.widget,
     w = el.width ?? 200,
     h = el.height ?? 120;
@@ -187,13 +189,16 @@ export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
     return;
   }
   ctx.save();
-  const elapsed = widget.kind === 'flip' ? Date.now() - (widget.flippedAt ?? 0) : Infinity;
-  if (elapsed >= 0 && elapsed < 320 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const elapsed = widget.kind === 'flip' ? Date.now() - (flip?.changedAt ?? widget.flippedAt ?? 0) : Infinity;
+  const animating = elapsed >= 0 && elapsed < 320 &&
+    !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (animating) {
     ctx.translate(w / 2, 0);
     ctx.scale(0.05 + 0.95 * Math.abs(Math.cos((Math.PI * elapsed) / 320)), 1);
     ctx.translate(-w / 2, 0);
   }
-  const showBack = widget.kind === 'flip' && widget.flipped !== (elapsed >= 0 && elapsed < 160);
+  const showBack = widget.kind === 'flip' &&
+    (flip ? flip.side === 'back' : widget.flipped) !== (animating && elapsed < 160);
   const cardFill =
     widget.kind === 'flip' ? (showBack ? widget.backColor : widget.frontColor) : undefined;
   rounded(ctx, w, h, widget.kind === 'code' ? '#272822' : (cardFill ?? fill));
@@ -300,9 +305,15 @@ export function paintWidget(ctx: CanvasRenderingContext2D, el: El) {
     case 'embed':
       line(ctx, widget.url || 'Укажите HTTPS-адрес', 12, 42, w - 24, 13);
       break;
-    case 'flip':
-      rowText(ctx, showBack ? widget.back : widget.front, 12, 43, w - 24);
+    case 'flip': {
+      const face = flipFace(el as FlipElement, showBack ? 'back' : 'front');
+      ctx.translate(flipInsets.x, flipInsets.y);
+      ctx.beginPath();
+      ctx.rect(0, 0, face.width!, face.height!);
+      ctx.clip();
+      paintRichText(ctx, face);
       break;
+    }
     case 'file':
       line(ctx, widget.mime || 'Файл', 12, 40, w - 24, 12, '#706a65');
       break;

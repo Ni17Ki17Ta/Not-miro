@@ -7,6 +7,7 @@ import type { Point } from '../utils/drawing';
 import type { View, Rect } from '../workspace/settings';
 import { textLines, lineHeight } from '../workspace/text';
 import { overlaps } from './edit';
+import type { FlipView } from '../boardTools/flipModel';
 
 const geometry = new WeakMap<PaintPath, Path2D>();
 function path(p: PaintPath) {
@@ -18,7 +19,7 @@ function path(p: PaintPath) {
   return d;
 }
 const images = new Map<string, HTMLImageElement>();
-function paint(c: CanvasRenderingContext2D, e: El, refresh: () => void) {
+function paint(c: CanvasRenderingContext2D, e: El, refresh: () => void, flip?: FlipView) {
   c.save();
   c.translate(e.x, e.y);
   c.rotate(((e.rotation ?? 0) * Math.PI) / 180);
@@ -33,7 +34,7 @@ function paint(c: CanvasRenderingContext2D, e: El, refresh: () => void) {
     }
     if (img.complete && img.naturalWidth) c.drawImage(img, 0, 0, e.width!, e.height!);
   } else if (e.widget) {
-    paintWidget(c, e);
+    paintWidget(c, e, flip);
   } else if (e.type === 'text' || e.type === 'sticky') {
     if (e.type === 'sticky') {
       c.fillStyle = e.fill || '#fff3bd';
@@ -90,7 +91,8 @@ export function drawObjects(
   v: View,
   w: number,
   h: number,
-  refresh: () => void
+  refresh: () => void,
+  flips?: Map<string, FlipView>,
 ) {
   const windowBox = {
     x: -v.x / v.scale,
@@ -114,7 +116,7 @@ export function drawObjects(
     const box = bounds(el);
     if (!overlaps(box, windowBox)) continue;
     if (!el.masks?.length) {
-      paint(c, el, refresh);
+      paint(c, el, refresh, flips?.get(el.id));
       continue;
     }
     // Composite only the visible portion of a masked object in isolation.
@@ -135,7 +137,7 @@ export function drawObjects(
     tmp.resetTransform();
     tmp.clearRect(0, 0, width, height);
     tmp.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
-    paint(tmp, el, refresh);
+    paint(tmp, el, refresh, flips?.get(el.id));
     c.drawImage(scratch, 0, 0, width, height, x, y, width / scale, height / scale);
   }
   c.restore();

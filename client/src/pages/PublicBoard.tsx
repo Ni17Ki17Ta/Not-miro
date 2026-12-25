@@ -10,12 +10,17 @@ import { useAuthStore } from '../store/auth';
 import { state } from '../canvas/edit';
 import { bounds } from '../drawing/bounds';
 import { defaultSettings, settingsSchema } from '../workspace/settings';
+import { BoardSearch } from '../boardTools/BoardSearch';
+import { FlipCards, showFlipSide } from '../boardTools/FlipCards';
+import { Search } from 'lucide-react';
 import './Board.css';
+import './BoardFeatures.css';
 
 export default function PublicBoard() {
   const { token } = useParams();
   const account = useAuthStore((s) => s.user?.id);
   const [boardId, setBoardId] = useState('');
+  const [search, setSearch] = useState(false);
   const [title, setTitle] = useState(''),
     [page, setPage] = useState(0),
     [error, setError] = useState('');
@@ -53,7 +58,7 @@ export default function PublicBoard() {
               const id = new URLSearchParams(location.search).get('frame');
               const frame = id
                 ? board.elements.find(
-                    (el: BoardElement) => el.id === id && el.widget?.kind === 'frame'
+                    (el: BoardElement) => el.id === id && el.widget?.kind === 'frame',
                   )
                 : null;
               if (frame) state().setViewport(fit(bounds(frame)));
@@ -97,8 +102,33 @@ export default function PublicBoard() {
       />
       <header className="board-topbar">
         <div className="board-titlebar">{title} · Просмотр</div>
+        <div className="board-actions">
+          <button
+            className="icon-btn"
+            aria-label="Поиск по доске"
+            aria-expanded={search}
+            onClick={() => setSearch(!search)}
+          >
+            <Search size={17} />
+          </button>
+        </div>
       </header>
+      {search && (
+        <BoardSearch
+          note=""
+          onClose={() => setSearch(false)}
+          onChoose={(result) => {
+            const el = state().elements.get(result.id);
+            if (!el) return;
+            if (result.side && el.widget?.kind === 'flip') showFlipSide(el.id, result.side);
+            state().setViewport(fit(bounds(el)));
+            state().setSelected(el.id);
+            setSearch(false);
+          }}
+        />
+      )}
       <FilePreviews boardId={boardId} invite={token} />
+      <FlipCards userId="" commit={() => false} onHandled={() => {}} />
       <Navigation
         page={page}
         onPage={(i) => {

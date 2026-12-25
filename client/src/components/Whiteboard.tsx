@@ -1,6 +1,6 @@
 import { moveByWheel } from '../canvas/wheel';
 import { TextControls } from './TextControls';
-import { replaceText } from '../workspace/richText';
+import { RichTextInput } from './RichTextInput';
 import type { TextRange } from '../workspace/richText';
 import { diceDuration, wheelDuration } from '../../../server/src/socket/gameTiming';
 import { getSocket } from '../socket/client';
@@ -79,9 +79,7 @@ export function Whiteboard({
   const [hint, setHint] = useState('');
   const [text, setText] = useState<El | null>(null);
   const [textRange, setTextRange] = useState<TextRange>({ start: 0, end: 0 });
-  const textArea = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLElement>(null);
-  const beforeInput = useRef<TextRange>();
   const request = useBoardStore((s) => s.textRequest);
   useEffect(() => {
     if (!request) return;
@@ -157,7 +155,8 @@ export function Whiteboard({
     )
       refresh();
     if (text && text.text?.trim()) objects = [...objects.filter((e) => e.id !== text.id), text];
-    drawObjects(ctx, objects, v, w, h, refresh);
+    if ([...s.flipViews.values()].some((flip) => Date.now() - flip.changedAt < 320)) refresh();
+    drawObjects(ctx, objects, v, w, h, refresh, s.flipViews);
     if (g?.kind === 'draw') drawObjects(ctx, [g.element], v, w, h, refresh);
     const staged = pattern.current;
     if (staged) {
@@ -829,21 +828,6 @@ export function Whiteboard({
     ) {
       getSocket().emit('roll-widget', g.items[0].id);
     }
-    if (
-      g?.kind === 'move' &&
-      distance(g.start, p) < 3 / s.viewport.scale &&
-      g.items.length === 1 &&
-      g.items[0].widget?.kind === 'flip'
-    ) {
-      const el = g.items[0];
-      const widget = el.widget!;
-      if (widget.kind === 'flip')
-        commit({
-          update: [
-            { ...el, widget: { ...widget, flipped: !widget.flipped, flippedAt: Date.now() } },
-          ],
-        });
-    }
     if (g?.kind === 'timeline' && g.preview !== g.item) {
       const current = s.elements.get(g.item.id);
       if (current?.widget === g.item.widget)
@@ -921,8 +905,9 @@ export function Whiteboard({
     )
       stagePattern(snap(p, e.altKey), e.shiftKey);
     if (
-      s.tool === 'select' ||
-      (s.tool === 'shape' && ['polyline', 'curve', 'curveArrow'].includes(s.options.shape))
+      (!pointerStart.current || distance(pointerStart.current, at) < 8) &&
+      (s.tool === 'select' ||
+      (s.tool === 'shape' && ['polyline', 'curve', 'curveArrow'].includes(s.options.shape)))
     ) {
       const prev = lastTap.current,
         el = s.tool === 'select' ? pick(items(), p, 4 / s.viewport.scale) : undefined;
@@ -966,10 +951,6 @@ export function Whiteboard({
     window.addEventListener('pointerdown', close, true);
     return () => window.removeEventListener('pointerdown', close, true);
   }, [text]);
-  const readRange = (area: HTMLTextAreaElement) => ({
-    start: area.selectionStart,
-    end: area.selectionEnd,
-  });
   return (
     <>
       <canvas
@@ -1055,25 +1036,12 @@ export function Whiteboard({
           }}
         >
           <TextControls el={text} range={textRange} onChange={(next) => setText(next)} />
-          <textarea
-            ref={textArea}
+          <RichTextInput
             key={text.id}
-            autoFocus
-            aria-label="Текст на доске"
-            value={text.text ?? ''}
-            maxLength={20000}
-            onSelect={(event) => setTextRange(readRange(event.currentTarget))}
-            onKeyDown={(event) => {
-              beforeInput.current = readRange(event.currentTarget);
-            }}
-            onBeforeInput={(event) => {
-              beforeInput.current = readRange(event.currentTarget);
-            }}
-            onChange={(event) => {
-              setText(replaceText(text, event.target.value, beforeInput.current));
-              beforeInput.current = undefined;
-              setTextRange(readRange(event.currentTarget));
-            }}
+            el={text}
+            label="Текст на доске"
+            onChange={setText}
+            onSelection={setTextRange}
           />
           <div className="widget-row">
             <button type="button" onClick={() => setText(null)}>

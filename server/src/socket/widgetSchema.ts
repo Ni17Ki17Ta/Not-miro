@@ -1,10 +1,13 @@
 import { z } from 'zod';
+import { richTextSchema, webLink } from './richText.js';
 
 const caption = z.string().max(200);
 const text = z.string().max(20000);
 const id = z.string().min(1).max(128);
 const coord = z.number().finite().min(-10000000).max(10000000);
 const date = z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/);
+export const flipSide = z.enum(['front', 'back']);
+export type FlipSide = z.infer<typeof flipSide>;
 export const httpsUrl = z
   .string()
   .max(2048)
@@ -104,6 +107,9 @@ export const widgetSchema = z.discriminatedUnion('kind', [
     title: caption,
     front: text,
     back: text,
+    frontRich: richTextSchema.optional(),
+    backRich: richTextSchema.optional(),
+    objectLink: webLink.optional(),
     flipped: z.boolean(),
     flippedAt: z.number().int().nonnegative().optional(),
     frontColor: z

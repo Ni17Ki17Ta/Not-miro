@@ -120,7 +120,7 @@ export interface BoardElement {
 export type Operation =
   | { type: 'settings'; settings: WorkspaceSettings }
   | { type: 'add'; element: BoardElement }
-  | { type: 'update'; element: BoardElement }
+  | { type: 'update'; element: BoardElement; flipSide?: import('../../../server/src/socket/widgetSchema').FlipSide }
   | { type: 'remove'; elementId: string; createdBy: string }
   | { type: 'clear'; byUserId: string };
 
@@ -132,7 +132,7 @@ export type HistoryEntry =
       element: BoardElement;
       elements?: BoardElement[];
       previous?: BoardElement;
-      changes?: { before: BoardElement; after: BoardElement }[];
+      changes?: { before: BoardElement; after: BoardElement; flipSide?: import('../../../server/src/socket/widgetSchema').FlipSide }[];
     };
 
 export interface Participant {

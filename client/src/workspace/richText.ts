@@ -249,9 +249,9 @@ export function paintRichText(ctx: CanvasRenderingContext2D, el: Element) {
       ctx.fillRect(x, y - style.fontSize, width, style.fontSize * 1.18);
     }
     ctx.font = canvasFont(style);
-    ctx.fillStyle = style.color;
+    ctx.fillStyle = style.link ? '#285d9f' : style.color;
     ctx.fillText(text, x, y);
-    if (style.underline)
+    if (style.underline || style.link)
       ctx.fillRect(x, y + style.fontSize * 0.12, width, Math.max(1, style.fontSize * 0.06));
   }
 }
